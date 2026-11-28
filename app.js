@@ -9199,7 +9199,7 @@ function renderSystemHealth() {
     ? `${errors} ajuste(s) pendente(s) antes de operar.`
     : warnings
       ? `${ok} ${ok === 1 ? "item ok" : "itens ok"} e ${warnings} atenção.`
-      : "Tudo pronto para operar.";
+      : "Verificações sem envio concluídas.";
   nodes.systemHealthSummary.textContent = summaryText;
   nodes.systemHealthSummary.className = `system-health-summary is-${errors ? "error" : warnings ? "warning" : "ok"}`;
   nodes.systemHealthGrid.innerHTML = checks
@@ -9222,7 +9222,7 @@ function getHealthErrorMessage(error) {
 
 async function checkPublicPage(path, label) {
   try {
-    const response = await fetch(path, { cache: "no-store" });
+    const response = await fetch(path, { cache: "no-store", signal: AbortSignal.timeout(10000) });
     if (response.ok) {
       return { status: "ok", label, title: "Página disponível", detail: `${path} carregou normalmente.` };
     }
@@ -9234,15 +9234,23 @@ async function checkPublicPage(path, label) {
 
 async function runSystemHealthCheck() {
   if (!nodes.systemHealthGrid || !nodes.systemHealthSummary) return;
+  const client = state.supabase, userId = state.session?.user?.id || null;
+  if (state.systemHealthRun?.client === client && state.systemHealthRun?.userId === userId) return;
+  const run = { client, userId };
+  state.systemHealthRun = run;
+  const current = () => state.systemHealthRun === run && state.supabase === client && (state.session?.user?.id || null) === userId;
+  const button = document.querySelector('#runSystemHealthBtn');
+  if (button) button.disabled = true;
   nodes.systemHealthSummary.textContent = "Verificando integrações...";
   nodes.systemHealthSummary.className = "system-health-summary is-warning";
   nodes.systemHealthGrid.innerHTML = `<p>Rodando checagem rápida. Nenhuma mensagem será enviada ao cliente.</p>`;
 
   const checks = [];
+  try {
 
-  if (state.supabase && state.session) {
+  if (client && userId) {
     try {
-      const { error } = await state.supabase.from("propostas").select("id", { count: "exact", head: true });
+      const { error } = await readinessAwait(client.from("propostas").select("id", { count: "exact", head: true }));
       checks.push(
         error
           ? { status: "error", label: "Supabase", title: "Histórico com problema", detail: error.message || "Confira RLS e schema." }
@@ -9255,36 +9263,42 @@ async function runSystemHealthCheck() {
     checks.push({ status: "warning", label: "Supabase", title: "Equipe não conectada", detail: "Entre com e-mail autorizado para salvar e enviar propostas." });
   }
 
-  checks.push(await checkPublicPage("formulario.html", "Formulário"));
-  checks.push(await checkPublicPage("proposta.html", "Proposta pública"));
-  checks.push(await checkPublicPage("clientes.html", "Clientes"));
-  checks.push(await checkPublicPage("valores.html", "Valores"));
+  if (!current()) return;
+  checks.push(...await Promise.all([
+    checkPublicPage("formulario.html", "Formulário"),
+    checkPublicPage("proposta.html", "Proposta pública"),
+    checkPublicPage("clientes.html", "Clientes"),
+    checkPublicPage("valores.html", "Valores"),
+  ]));
+  if (!current()) return;
 
-  if (state.supabase && state.session) {
+  if (client && userId) {
     try {
-      const { data, error } = await state.supabase.functions.invoke("send-proposal-whatsapp", { body: { dryRun: true } });
+      const { data, error } = await readinessAwait(client.functions.invoke("send-proposal-whatsapp", { body: { dryRun: true } }));
       checks.push(
         error || data?.ok === false
-          ? { status: "error", label: "WhatsApp", title: "Z-API precisa de atenção", detail: data?.message || (await getFunctionErrorMessage(error)) || "Confira secrets da Z-API." }
-          : { status: "ok", label: "WhatsApp", title: "Z-API configurada", detail: "Função respondeu em modo teste, sem enviar mensagem." },
+          ? { status: "error", label: "WhatsApp", title: "Transporte do Bot precisa de atenção", detail: data?.message || (await getFunctionErrorMessage(error)) || "Confira a configuração do transporte protegido do Bot." }
+          : { status: "ok", label: "WhatsApp", title: "Transporte do Bot configurado", detail: "Função respondeu em modo teste, sem enviar mensagem. Isso não comprova entrega ou resposta." },
       );
     } catch (error) {
-      checks.push({ status: "error", label: "WhatsApp", title: "Falha ao testar Z-API", detail: getHealthErrorMessage(error) });
+      checks.push({ status: "error", label: "WhatsApp", title: "Falha ao conferir o Bot", detail: getHealthErrorMessage(error) });
     }
 
+    if (!current()) return;
     try {
-      const { data, error } = await state.supabase.functions.invoke("send-proposal-email", { body: { dryRun: true } });
+      const { data, error } = await readinessAwait(client.functions.invoke("send-proposal-email", { body: { dryRun: true } }));
       checks.push(
         error || data?.ok === false
           ? { status: "error", label: "E-mail de proposta", title: "ZeptoMail precisa de atenção", detail: data?.message || (await getFunctionErrorMessage(error)) || "Confira secrets e deploy da função send-proposal-email." }
-          : { status: "ok", label: "E-mail de proposta", title: "ZeptoMail configurado", detail: "Função de proposta respondeu em modo teste, sem enviar e-mail." },
+          : { status: "ok", label: "E-mail de proposta", title: "Saída pelo ZeptoMail configurada", detail: "Função de proposta respondeu em modo teste, sem enviar e-mail. A confirmação de entrega é conferida separadamente." },
       );
     } catch (error) {
       checks.push({ status: "error", label: "E-mail de proposta", title: "Falha ao testar ZeptoMail", detail: getHealthErrorMessage(error) });
     }
 
+    if (!current()) return;
     try {
-      const { data, error } = await state.supabase.functions.invoke("notify-new-lead", { body: { dryRun: true } });
+      const { data, error } = await readinessAwait(client.functions.invoke("notify-new-lead", { body: { dryRun: true } }));
       checks.push(
         error || data?.ok === false
           ? { status: "warning", label: "E-mail de lead", title: "Não foi possível testar", detail: data?.message || (await getFunctionErrorMessage(error)) || "Confira deploy da função notify-new-lead." }
@@ -9293,12 +9307,21 @@ async function runSystemHealthCheck() {
     } catch (error) {
       checks.push({ status: "warning", label: "E-mail de lead", title: "Teste indisponível", detail: getHealthErrorMessage(error) });
     }
+    if (!current()) return;
+    const [health, diagnostics] = await Promise.allSettled([
+      readinessAwait(client.rpc('get_event_channel_health')),
+      readinessAwait(client.rpc('event_channel_diagnostics_status')),
+    ]);
+    if (!current()) return;
+    const read = result => result.status === 'fulfilled' && !result.value?.error ? result.value?.data : null;
+    checks.push(...systemHealthChannelChecks(read(health), read(diagnostics)));
   } else {
     checks.push({ status: "warning", label: "WhatsApp", title: "Login necessário", detail: "Conecte a equipe para testar o envio direto." });
     checks.push({ status: "warning", label: "E-mail de proposta", title: "Login necessário", detail: "Conecte a equipe para testar a função de envio da proposta." });
     checks.push({ status: "warning", label: "E-mail de lead", title: "Login necessário", detail: "Conecte a equipe para testar a função de aviso." });
   }
 
+  if (!current()) return;
   state.systemHealthChecks = checks;
   renderSystemHealth();
   createIntegrationLog({
@@ -9308,6 +9331,12 @@ async function runSystemHealthCheck() {
     detail: `${checks.filter((item) => item.status === "ok").length} ok · ${checks.filter((item) => item.status === "warning").length} atenção · ${checks.filter((item) => item.status === "error").length} falha.`,
     target: "Dashboard",
   });
+  } finally {
+    if (state.systemHealthRun === run) {
+      state.systemHealthRun = null;
+      if (button) button.disabled = false;
+    }
+  }
 }
 
 function getAuthRedirectUrl() {
