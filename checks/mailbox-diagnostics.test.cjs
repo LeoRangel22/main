@@ -16,11 +16,14 @@ test('Malformed headers still fail closed and expose only a bounded diagnostic',
  assert.equal(api.mailboxSafeErrorCode(error),'routing_header_invalid');
  assert.ok(!JSON.stringify({code:api.mailboxSafeErrorCode(error)}).includes('SYNTHETIC_PRIVATE_HEADER'));
 });
-test('Ambiguous identity and excessive references remain rejected without reflecting headers',()=>{
+test('Ambiguous identity stays rejected while excessive References cannot create a binding',()=>{
  const ambiguous=headerFailure(header({From:['First <client@example.invalid>','Second <other@example.invalid>']}));
  assert.equal(api.mailboxSafeErrorCode(ambiguous),'header_ambiguous');
- const references=headerFailure(header({References:[Array.from({length:33},(_,i)=>'<ref-'+i+'@example.invalid>').join(' ')]}));
- assert.equal(api.mailboxSafeErrorCode(references),'references_invalid');
+ const excessive=api.mailboxThreadHeaders(row,header({References:[Array.from({length:33},(_,i)=>'<ref-'+i+'@example.invalid>').join(' ')]}),mailbox,new Set([mailbox]),true);
+ assert.deepEqual(Array.from(excessive.references),[]);
+ assert.deepEqual(Array.from(excessive.reply_candidates),['<proposal@example.invalid>']);
+ const noIndependentThread=api.mailboxThreadHeaders(row,header({'In-Reply-To':[],References:[Array.from({length:33},(_,i)=>'<ref-'+i+'@example.invalid>').join(' ')]}),mailbox,new Set([mailbox]),true);
+ assert.deepEqual(Array.from(noIndependentThread.reply_candidates),[]);
 });
 test('Existing provider authentication and throttling diagnostics are preserved',async()=>{
  for(const [status,expected]of [[401,'provider_auth_failed'],[429,'provider_rate_limited']]){
