@@ -15,18 +15,21 @@ Não publique essas URLs/chaves em documentos, código, comentários ou mensagen
 O painel distingue canal habilitado de primeiro retorno autenticado recebido.
 Nenhum canal é apresentado como homologado apenas porque o código foi publicado.
 
-### WhatsApp / Z-API
+### WhatsApp / transporte protegido do Bot
 
-1. Abra **Configurar WhatsApp → Verificar instância**. A função usa as credenciais
-   de envio existentes no servidor; não devolve tokens da conta/instância.
-2. Confira a instância e marque a aprovação antes de **Ativar callbacks disponíveis**.
-   O salvamento genérico não habilita WhatsApp; a ativação precisa passar por uma
-   das inspeções verificadas abaixo.
-3. Ativação altera somente `receivedCallbackUrl` e `messageStatusCallbackUrl`.
-   Reconsulta `/me` para verificar as duas URLs. Não muda auto-read, demais callbacks
-   ou o Bot. Uma configuração parcial exige conferir o painel antes de repetir.
-4. Se qualquer uma das duas URLs já aponta para outro sistema, a ativação direta é
-   bloqueada. Não substitua os callbacks do Bot nem de qualquer outro sistema.
+1. Abra **Configurar WhatsApp → Verificar instância** para uma leitura da conexão.
+   Essa inspeção usa as credenciais existentes no servidor e não devolve tokens.
+   Uma instância conectada não comprova autorização para enviar propostas.
+2. O Bot é o único responsável pelo transporte e pelos callbacks. O caminho de
+   ativação direta de callbacks foi desativado no servidor. Não altere
+   `receivedCallbackUrl` nem `messageStatusCallbackUrl` para liberar Eventos.
+3. Confira separadamente o transporte protegido v2: implantação vigente do Bot,
+   conta, chave exclusiva, autorização do contexto/revisão/destinatário e prazo.
+   `EVENT_BOT_SEND_ENABLED` desligado mantém o envio pausado. Não ative essa flag
+   com base apenas na presença de secrets ou na conexão da instância.
+4. Para respostas e comprovantes, use a ponte restrita descrita abaixo. A consulta
+   e a ativação não substituem o consentimento e os grants exigidos pelo Bot para
+   um envio. Nenhum resultado incerto autoriza uma nova tentativa.
 5. As mensagens recebidas verificam chave da URL e instância igual àquela usada
    no envio. Mensagens próprias, grupos, newsletters, edições, status replies e
    mensagens aguardando decodificação são ignoradas.
@@ -50,8 +53,10 @@ A implantação exige dois secrets Supabase que nunca vão ao frontend ou ao Git
 
 No projeto do Bot, configure o mesmo valor em `EVENTS_BRIDGE_SECRET` e só então
 defina `EVENTS_BRIDGE_ENABLED=true`. Não reutilize o segredo do webhook Z-API.
+Antes de verificar, o escopo privado precisa estar aprovado e configurado no Bot
+e em Eventos. O contrato v2 exige o mesmo escopo, conta e cursor, além da chave.
 Primeiro execute **Verificar ponte do Bot**; a resposta precisa identificar a conta
-`bot:embaixada_urca`. A ativação começa no cursor atual, portanto não importa o
+`bot:embaixada_urca` e o escopo autorizado. A ativação começa no cursor atual, portanto não importa o
 histórico de mensagens de clientes armazenado antes da aprovação. O worker consulta
 novos eventos a cada minuto, ingere o lote de forma idempotente e só depois avança
 o cursor. Falhas preservam o cursor; o diagnóstico é estritamente somente leitura.
