@@ -246,8 +246,8 @@ export function mailboxThreadHeaders(row:any,headerResponse:any,mailbox:string,o
   // remain independent, and absent trustworthy candidates fail closed to review.
   let references:string[]=[];
   if(referenceValues.length===1&&referenceValues[0].trim()){
-    const candidate=referenceValues[0].trim(),parts=candidate.split(/\\s+/);
-    if(parts.length<=32&&parts.every(id=>id.length<=300&&/^<[^\\s<>@]+@[^\\s<>@]+>$/.test(id)))references=parts;
+    const candidate=referenceValues[0].trim(),parts=candidate.split(/\s+/);
+    if(parts.length<=32&&parts.every(id=>id.length<=300&&/^<[^\s<>@]+@[^\s<>@]+>$/.test(id)))references=parts;
   }
   const preferred=[preflight.in_reply_to,...references.slice().reverse()].filter((id):id is string=>id!==null);
   const reply_candidates=[...new Set(preferred)];
