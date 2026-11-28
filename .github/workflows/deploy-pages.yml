@@ -81,6 +81,10 @@ jobs:
   quality:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -88,17 +92,17 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
       - run: npm run build
       - name: Public artifact byte budgets
         run: node scripts/check-public-performance.cjs
       - name: Isolated cross-browser keyboard and regression gates
-        run: npx playwright test --config=playwright.quality.config.cjs
+        run: npx playwright test --config=playwright.quality.config.cjs --project=${{ matrix.browser }}
       - name: Retain synthetic quality evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: synthetic-quality-evidence
+          name: synthetic-quality-evidence-${{ matrix.browser }}
           path: quality-results/
           retention-days: 7
   deploy:
