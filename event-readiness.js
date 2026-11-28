@@ -51,6 +51,28 @@ async function loadOpsChannelDiagnostics({request=false}={}){
  return cache.pending;
 }
 const integrationRuntimeLabels={unknown:'Não foi possível comprovar',disabled:'Desativada',blocked:'Configuração privada pendente',not_observed:'Sem consulta concluída registrada',stale:'Consulta antiga; atualização necessária',degraded:'Consulta recente com eventos em quarentena',observed:'Consulta autenticada recente'};
+// The quick health check reads existing evidence only. A configured sender must
+// never stand in for delivery receipts or for a recent inbox synchronization.
+function systemHealthChannelChecks(health,diagnostics){
+ const rows=[];
+ const delivery=Array.isArray(health)?health.filter(c=>c?.provider==='zepto'):[];
+ const channel=delivery.length===1?delivery[0]:null;
+ const validDelivery=channel&&['enabled','account_configured','delivery_sync_ready'].every(k=>typeof channel[k]==='boolean');
+ if(!validDelivery)rows.push({status:'warning',label:'Entrega de propostas por e-mail',title:'Consulta não comprovada',detail:'Não foi possível conferir a configuração da consulta de entregas. Aceite do envio não confirma chegada.'});
+ else if(!channel.account_configured)rows.push({status:'warning',label:'Entrega de propostas por e-mail',title:'Agente de entrega pendente',detail:'Confira o agente que realmente envia as propostas antes de ativar a consulta. Não reenvie propostas para obter um comprovante.'});
+ else if(!channel.enabled||!channel.delivery_sync_ready)rows.push({status:'warning',label:'Entrega de propostas por e-mail',title:'Consulta automática ainda não habilitada',detail:'A autorização de leitura e a consulta ao provedor precisam ser validadas na Central comercial → Canais. O token de envio não substitui essa leitura.'});
+ else rows.push({status:'ok',label:'Entrega de propostas por e-mail',title:'Consulta automática configurada',detail:'A configuração está habilitada. A entrega de cada proposta só é comprovada pelo recibo correspondente no histórico; abertura e clique não comprovam leitura humana.'});
+ const runtime=diagnostics?.runtime;
+ const fresh=validIntegrationRuntime(runtime)&&Date.now()-Date.parse(runtime.observed_at)<=15*60000;
+ for(const [key,label]of [['mailbox','Respostas por e-mail'],['bridge','Retornos do WhatsApp']]){
+  const item=fresh?runtime[key]:null;
+  let status=item?.state||'unknown';
+  if(['observed','degraded'].includes(status)&&Date.now()-Date.parse(item.last_success_at)>15*60000)status='stale';
+  const tone=status==='observed'?'ok':['stale','blocked','not_observed'].includes(status)?'error':'warning';
+  rows.push({status:tone,label,title:integrationRuntimeLabels[status],detail:(item?.last_success_at?`Última consulta concluída: ${formatSavedAt(item.last_success_at)}. `:'')+(key==='mailbox'?'A resposta só entra na proposta quando o vínculo com o envio e a versão é seguro.':'A ponte deve pertencer ao Bot verificado. Não substitua os callbacks existentes.')});
+ }
+ return rows;
+}
 function validIntegrationRuntime(runtime){
  if(!runtime||!Number.isFinite(Date.parse(runtime.observed_at))||Date.parse(runtime.observed_at)>Date.now()+300000)return false;
  return ['bridge','mailbox'].every(key=>{
