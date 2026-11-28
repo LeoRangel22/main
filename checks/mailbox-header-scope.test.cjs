@@ -31,3 +31,19 @@ test('Ignoring extension headers does not admit other recipients or spoofed send
  assert.throws(()=>read(header({From:['Other <other@example.invalid>'],Subject:42})),/sender_mismatch/);
  assert.throws(()=>read(header({From:['one@example.invalid'],'fRoM':['two@example.invalid'],Subject:42})),/header_ambiguous/);
 });
+
+
+test('Malformed References are discarded without inventing a binding candidate',()=>{
+ const malformed=read(header({References:['not an RFC message id']}));
+ assert.deepEqual(Array.from(malformed.reply_candidates),['<proposal@example.invalid>']);
+ const noIndependentThread=read(header({'In-Reply-To':[],References:['not an RFC message id']}));
+ assert.deepEqual(Array.from(noIndependentThread.reply_candidates),[]);
+});
+test('Repeated References are discarded while exact In-Reply-To remains independently checked',()=>{
+ const repeated=read(header({References:['<one@example.invalid>'],'rEfErEnCeS':['<two@example.invalid>']}));
+ assert.deepEqual(Array.from(repeated.reply_candidates),['<proposal@example.invalid>']);
+});
+test('Valid References remain usable only as exact RFC message-id candidates',()=>{
+ const valid=read(header({References:['<older@example.invalid> <proposal@example.invalid>']}));
+ assert.deepEqual(Array.from(valid.reply_candidates),['<proposal@example.invalid>','<older@example.invalid>']);
+});

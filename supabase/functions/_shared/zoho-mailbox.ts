@@ -239,10 +239,16 @@ export function normalizeZohoMail(row:any,headerResponse:any,contentResponse:any
 export function mailboxThreadHeaders(row:any,headerResponse:any,mailbox:string,owned:Set<string>,allowReplyRoutes=false) {
   const preflight=mailboxHeaderPreflight(row,headerResponse,mailbox,owned,allowReplyRoutes);
   if(!preflight)return null;
-  const headers=headerMap(headerResponse),raw=uniqueHeader(headers,'references');
-  if(headers.has('references')&&raw===null)throw new Error('references_invalid');
-  const references=raw===null?[]:raw.split(/\s+/);
-  if(references.length>32||references.some(id=>!id||rfcId(id,true)!==id))throw new Error('references_invalid');
+  const headers=headerMap(headerResponse),referenceValues=headers.get('references')||[];
+  // References is advisory thread metadata. Malformed or repeated values must
+  // not stall the whole mailbox batch or be used to guess a proposal. Keep only
+  // a single, fully valid RFC list; exact In-Reply-To and server route checks
+  // remain independent, and absent trustworthy candidates fail closed to review.
+  let references:string[]=[];
+  if(referenceValues.length===1&&referenceValues[0].trim()){
+    const candidate=referenceValues[0].trim(),parts=candidate.split(/\s+/);
+    if(parts.length<=32&&parts.every(id=>id.length<=300&&/^<[^\s<>@]+@[^\s<>@]+>$/.test(id)))references=parts;
+  }
   const preferred=[preflight.in_reply_to,...references.slice().reverse()].filter((id):id is string=>id!==null);
   const reply_candidates=[...new Set(preferred)];
   if(reply_candidates.includes(preflight.message_id!))throw new Error('thread_self_reference');
