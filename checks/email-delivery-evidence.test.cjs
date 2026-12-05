@@ -7,6 +7,7 @@ const code=f=>stripTypeScriptTypes(fs.readFileSync(root+f,'utf8').replace(/^impo
 const ID='00000000-0000-4000-8000-000000000001',PROPOSAL='00000000-0000-4000-8000-000000000004';
 function fixture(options={}){
  const row={id:ID,proposal_id:PROPOSAL,reviewed_revision:2,channel:'email',status:'accepted',provider_id:'fixture.request',destination:'visitor@example.test',attempts:1,delivery_checked_at:null,delivery_status:null};
+ if(options.legacyRevision)row.reviewed_revision=null;
  const calls=[],updates=[],events=[],rpcCalls=[];let changed=false,configurationReads=0;
  const worker={rpc:async(name,args)=>{
   rpcCalls.push(name);
@@ -17,7 +18,7 @@ function fixture(options={}){
   if(!options.ignoreIngest)row.delivery_status='delivered';return {data:['fixture-receipt']};
  },from:table=>{
   assert.equal(table,'event_outbox');let filters=[],update,single=false;
-  const q={select:s=>{assert.ok(!s.includes('body'));return q;},eq:(k,v)=>{filters.push(r=>r[k]===v);return q;},or:()=>q,not:()=>q,gte:()=>q,order:()=>q,
+  const q={select:s=>{assert.ok(!s.includes('body'));return q;},eq:(k,v)=>{filters.push(r=>r[k]===v);return q;},or:()=>q,not:(k,op,v)=>{assert.equal(op,'is');filters.push(r=>r[k]!==v);return q;},gte:(k,v)=>{if(k==='reviewed_revision')filters.push(r=>Number.isSafeInteger(r[k])&&r[k]>=v);return q;},order:()=>q,
    is:(k,v)=>{filters.push(r=>r[k]===v);return q;},update:v=>{update=v;if(options.race&&!changed){row.attempts=2;changed=true;}return q;},maybeSingle:()=>{single=true;return q;},limit:()=>q,
    then:(resolve,reject)=>Promise.resolve().then(()=>{
     const selected=filters.every(f=>f(row))?[row]:[];
@@ -58,6 +59,9 @@ test('delivery confirms only an exact receipt and reread of the same send/revisi
 });
 test('live nested format fetches bounded detail and persists only recipient delivery',async()=>{
  const f=fixture({nested:true}),r=await f.run();assert.equal(r.ok,true);assert.equal(f.calls.length,3);assert.equal(f.events.length,1);assert.equal(f.row.delivery_status,'delivered');
+});
+test('legacy sends without a reviewed revision stay untouched and do not fail the batch',async()=>{
+ const f=fixture({legacyRevision:true}),r=await f.run();assert.equal(r.ok,true);assert.equal(f.calls.length,1);assert.equal(f.updates.length,0);assert.equal(f.events.length,0);assert.equal(f.row.reviewed_revision,null);assert.equal(f.row.delivery_checked_at,null);
 });
 test('detail for another recipient is not a delivery receipt',async()=>{
  const f=fixture({nested:true,wrongDetailRecipient:true});await f.run();assert.equal(f.events.length,0);assert.equal(f.row.delivery_status,null);
