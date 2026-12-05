@@ -36,10 +36,23 @@ export async function syncEmailDeliveries(worker:any){
  // them before the batch limit; never infer their revision or block newer sends.
  const {data:sends,error:sendsError}=await worker.from('event_outbox').select(fields).eq('channel','email').eq('status','accepted').or('delivery_status.is.null,delivery_status.eq.accepted,delivery_status.eq.uncertain').not('provider_id','is',null).not('reviewed_revision','is',null).gte('reviewed_revision',1).gte('created_at',new Date(Date.now()-60*864e5).toISOString()).order('delivery_checked_at',{ascending:true,nullsFirst:true}).order('created_at',{ascending:true}).limit(5);
  if(sendsError||!Array.isArray(sends)||sends.length>5)throw Error('Registro de envios indisponível');
- const pins=sends.map(emailDeliveryPin);let confirmed=0;
+ const pins=sends.map(emailDeliveryPin);let confirmed=0,reviewRequired=0;
  for(let index=0;index<sends.length;index++){
   const send=sends[index],pin=pins[index];
-  const evidence=await fetchEmailDeliveryEvidence(api,token.access_token,pin,config.expected_account,current);await current();
+  let evidence;
+  try{evidence=await fetchEmailDeliveryEvidence(api,token.access_token,pin,config.expected_account,current);}
+  catch(error){
+   // A correlated but unsupported history is a per-send review, not permission
+   // to infer delivery or to block every subsequent send in this bounded batch.
+   // Authentication, malformed payloads, correlation, and configuration failures
+   // still abort; do not turn a provider outage into a sequence of retries.
+   if(!(error instanceof Error)||error.message!=='delivery_history_review_required')throw error;
+   await current();
+   reviewRequired++;
+   console.warn(JSON.stringify({event:'event_email_delivery_review',code:'delivery_history_review_required',send_id:pin.id}));
+   continue;
+  }
+  await current();
   // A new attempt or competing revision cannot inherit an old query/receipt.
   let claim=worker.from('event_outbox').update({delivery_checked_at:new Date().toISOString()});
   for(const [key,value]of Object.entries(pin))claim=claim.eq(key,value);
@@ -55,5 +68,5 @@ export async function syncEmailDeliveries(worker:any){
   if(readback.error||!readback.data||Object.entries(pin).some(([k,v])=>readback.data[k]!==v)||readback.data.channel!=='email'||readback.data.status!=='accepted'||!['delivered','read'].includes(readback.data.delivery_status))throw Error('delivery_readback_unconfirmed');
   confirmed++;
  }
- return{ok:true,message:confirmed+' entrega(s) confirmada(s) pelo servidor de destino. Isso não comprova leitura humana ou caixa de entrada.'};
+ return{ok:reviewRequired===0,confirmed,reviewRequired,message:confirmed+' entrega(s) confirmada(s) pelo servidor de destino. Isso não comprova leitura humana ou caixa de entrada.'+(reviewRequired?' '+reviewRequired+' registro(s) exigem revisão do histórico de entrega; a consulta automática permanece pendente.':'')};
 }
