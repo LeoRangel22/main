@@ -36,7 +36,18 @@ export function emailDeliveryPin(row:any){
 }
 export function emailLogEvidence(payload:any,pin:ReturnType<typeof emailDeliveryPin>,agent:string){
  if(!payload||typeof payload!=='object'||Array.isArray(payload)||payload.status!=='success'||
-  Object.hasOwn(payload,'error')||!Array.isArray(payload.data)||payload.data.length>100)throw Error('delivery_payload_invalid');
+  Object.hasOwn(payload,'error')||Object.hasOwn(payload,'error_code'))throw Error('delivery_payload_invalid');
+ if(payload.data&&!Array.isArray(payload.data)&&Array.isArray(payload.data.logs)){
+  if(payload.data.logs.length>25||Object.hasOwn(payload.data,'error')||Object.hasOwn(payload.data,'error_code'))throw Error('delivery_payload_invalid');
+  const exact=payload.data.logs.filter((r:any)=>emailNestedMatch(r,pin,agent));
+  if(exact.length>1)throw Error('delivery_evidence_ambiguous');
+  if(!exact.length)return null;
+  const row=exact[0];emailNestedCorrelation(row,pin);
+  if(!emailOpaqueId(row.email_info.email_reference))throw Error('delivery_payload_invalid');
+  // List results omit recipient delivery details. Never infer delivery from processed/opened.
+  return{delivered:false,reference:row.email_info.email_reference,needsDetail:true};
+ }
+ if(!Array.isArray(payload.data)||payload.data.length>100)throw Error('delivery_payload_invalid');
  const exact=payload.data.filter((r:any)=>r&&typeof r==='object'&&r.request_id===pin.provider_id&&r.mailagent_key===agent&&
   typeof r.to==='string'&&r.to.trim().toLowerCase()===pin.destination);
  if(exact.length>1)throw Error('delivery_evidence_ambiguous');
@@ -46,6 +57,39 @@ export function emailLogEvidence(payload:any,pin:ReturnType<typeof emailDelivery
  if(typeof log.status!=='string'||!log.status||log.status.length>100||Object.hasOwn(log,'error')||Object.hasOwn(log,'error_code')||
   log.email_reference!=null&&!emailOpaqueId(log.email_reference))throw Error('delivery_payload_invalid');
  return{delivered:log.status==='delivered',reference:log.email_reference||null};
+}
+function emailNestedMatch(row:any,pin:ReturnType<typeof emailDeliveryPin>,agent:string){
+ const info=row?.email_info;
+ // CPaaS returns a qualified key. Bind its account prefix to this exact request,
+ // in addition to the configured agent's short key; never accept an arbitrary suffix.
+ const prefix=/^([a-z0-9]+\.[a-z0-9]+)\.m1\.[a-z0-9.-]+$/.exec(pin.provider_id)?.[1];
+ const agentMatches=info?.mailagent_key===agent||(/^[a-f0-9]{16}$/.test(agent)&&prefix&&info?.mailagent_key===prefix+'.'+agent);
+ return row&&row.request_id===pin.provider_id&&agentMatches&&Array.isArray(info.to)&&
+  info.to.some((r:any)=>typeof r?.address==='string'&&r.address.trim().toLowerCase()===pin.destination);
+}
+function emailNestedCorrelation(row:any,pin:ReturnType<typeof emailDeliveryPin>){
+ for(const value of [row,row.email_info]){
+  if(Object.hasOwn(value,'error')||Object.hasOwn(value,'error_code'))throw Error('delivery_payload_invalid');
+  if(Object.hasOwn(value,'client_reference')&&value.client_reference!=='EV:'+pin.id+':'+pin.attempts)throw Error('delivery_correlation_invalid');
+ }
+}
+export function emailDetailedLogEvidence(payload:any,pin:ReturnType<typeof emailDeliveryPin>,agent:string,reference:string){
+ if(!payload||payload.status!=='success'||Object.hasOwn(payload,'error')||Object.hasOwn(payload,'error_code')||!payload.data||Array.isArray(payload.data))throw Error('delivery_payload_invalid');
+ const row=payload.data;
+ if(!emailNestedMatch(row,pin,agent)||row.email_info.email_reference!==reference)throw Error('delivery_correlation_invalid');
+ emailNestedCorrelation(row,pin);
+ const details=row.email_delivery_details;
+ if(!details||typeof details!=='object'||Array.isArray(details))throw Error('delivery_payload_invalid');
+ // Unknown or contradictory outcomes require review rather than a delivered badge.
+ if(Object.keys(details).some(k=>k!=='delivery'))throw Error('delivery_payload_invalid');
+ if(!Object.hasOwn(details,'delivery'))return{delivered:false,reference};
+ if(!Array.isArray(details.delivery)||details.delivery.length>100)throw Error('delivery_payload_invalid');
+ const exact=details.delivery.filter((r:any)=>typeof r?.recipient==='string'&&r.recipient.trim().toLowerCase()===pin.destination);
+ if(exact.length>1)throw Error('delivery_evidence_ambiguous');
+ if(!exact.length)return{delivered:false,reference};
+ const receipt=exact[0],time=Date.parse(receipt.delivery_time);
+ if(typeof receipt.delivery_time!=='string'||!Number.isFinite(time)||time>Date.now()+60000||Object.hasOwn(receipt,'error')||Object.hasOwn(receipt,'error_code'))throw Error('delivery_payload_invalid');
+ return{delivered:true,reference};
 }
 export async function emailDeliveryEventKey(pin:ReturnType<typeof emailDeliveryPin>){
  const value=JSON.stringify([pin.id,pin.proposal_id,pin.reviewed_revision,pin.attempts,pin.provider_id,pin.destination]);
