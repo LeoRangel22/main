@@ -36,3 +36,44 @@ test('opening a message is not a delivery receipt',()=>{
  const p={status:'success',data:[{request_id:'fixture',mailagent_key:'agent',to:pin.destination,status:'opened'}]};
  assert.equal(c.emailLogEvidence(p,pin,'agent').delivered,false);
 });
+const nestedPin={id:'00000000-0000-4000-8000-000000000001',attempts:1,provider_id:'abcd.123abc.m1.1111-2222.3333',destination:'fixture@example.test'};
+const nestedAgent='1234567890abcdef';
+function nestedRow(){return{request_id:nestedPin.provider_id,email_info:{mailagent_key:'abcd.123abc.'+nestedAgent,to:[{address:nestedPin.destination}],email_reference:'fixture-reference',status:'processed'},email_tracking_details:{},email_delivery_details:{delivery:[{recipient:nestedPin.destination,delivery_time:'2026-01-01T10:00:00Z'}]}};}
+test('live CPaaS envelope requires recipient detail even when list claims delivery',()=>{
+ const row=nestedRow();row.email_info.status='delivered';
+ const result=c.emailLogEvidence({status:'success',data:{logs:[row]}},nestedPin,nestedAgent);
+ assert.equal(result.delivered,false);assert.equal(result.needsDetail,true);
+ assert.equal(c.emailDetailedLogEvidence({status:'success',data:row},nestedPin,nestedAgent,result.reference).delivered,true);
+});
+for(const [name,mutate] of [
+ ['foreign account prefix',r=>r.email_info.mailagent_key='ffff.123abc.'+nestedAgent],
+ ['wrong agent',r=>r.email_info.mailagent_key='abcd.123abc.0000000000000000'],
+ ['wrong request',r=>r.request_id='another-request'],
+ ['wrong recipient',r=>r.email_info.to=[{address:'other@example.test'}]],
+])test('nested provider correlation rejects '+name,()=>{
+ const row=nestedRow();mutate(row);
+ assert.equal(c.emailLogEvidence({status:'success',data:{logs:[row]}},nestedPin,nestedAgent),null);
+ assert.throws(()=>c.emailDetailedLogEvidence({status:'success',data:row},nestedPin,nestedAgent,'fixture-reference'),/correlation/);
+});
+for(const [name,mutate] of [
+ ['reference drift',r=>r.email_info.email_reference='other-reference'],
+ ['contradictory client reference',r=>r.email_info.client_reference='EV:another:1'],
+ ['duplicate receipt',r=>r.email_delivery_details.delivery.push({...r.email_delivery_details.delivery[0]})],
+ ['invalid time',r=>r.email_delivery_details.delivery[0].delivery_time='unknown'],
+ ['future time',r=>r.email_delivery_details.delivery[0].delivery_time='2999-01-01T10:00:00Z'],
+ ['provider error',r=>r.error={code:'failure'}],
+ ['contradictory outcome',r=>r.email_delivery_details.bounce=[{recipient:nestedPin.destination}]],
+])test('detail cannot confirm '+name,()=>{
+ const row=nestedRow();mutate(row);assert.throws(()=>c.emailDetailedLogEvidence({status:'success',data:row},nestedPin,nestedAgent,'fixture-reference'));
+});
+test('processed, opened and delivery for another recipient never confirm this recipient',()=>{
+ for(const details of [{},{delivery:[]},{delivery:[{recipient:'other@example.test',delivery_time:'2026-01-01T10:00:00Z'}]}]){
+  const row=nestedRow();row.email_delivery_details=details;row.email_tracking_details={opens:[{}]};
+  assert.equal(c.emailDetailedLogEvidence({status:'success',data:row},nestedPin,nestedAgent,'fixture-reference').delivered,false);
+ }
+});
+test('nested list rejects duplicate exact candidates and oversized responses',()=>{
+ const row=nestedRow();
+ assert.throws(()=>c.emailLogEvidence({status:'success',data:{logs:[row,row]}},nestedPin,nestedAgent),/ambiguous/);
+ assert.throws(()=>c.emailLogEvidence({status:'success',data:{logs:Array(26).fill(row)}},nestedPin,nestedAgent),/invalid/);
+});

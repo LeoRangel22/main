@@ -33,6 +33,17 @@ function fixture(options={}){
    if(u.pathname==='/oauth/v2/token')return new Response(JSON.stringify({access_token:'fixture-token'}));
    const log={request_id:'fixture.request',mailagent_key:'fixture-agent',to:'VISITOR@example.test',status:'delivered',email_reference:'fixture-log-reference'};
    if(options.mismatch)log[options.mismatch]='other';
+   if(options.nested){
+    const nested={request_id:log.request_id,email_info:{mailagent_key:log.mailagent_key,to:[{address:log.to}],status:'processed',email_reference:log.email_reference},email_delivery_details:{}};
+    if(u.pathname.includes('/email-reference/')){
+     assert.equal(u.pathname,'/v1.1/email/email-reference/fixture-log-reference');
+     if(options.detailError)return new Response('{}',{status:503});
+     nested.email_delivery_details={delivery:[{recipient:options.wrongDetailRecipient?'other@example.test':log.to,delivery_time:'2026-01-01T10:00:00Z'}]};
+     return new Response(JSON.stringify({status:'success',data:nested}));
+    }
+    assert.equal(u.searchParams.get('limit'),'25');
+    return new Response(JSON.stringify({status:'success',data:{logs:[nested]}}));
+   }
    return new Response(JSON.stringify(options.payload??{status:'success',data:options.duplicate?[log,log]:[log]}));
   }});
  if(fs.existsSync(root+'_shared/email-provider-evidence.ts'))vm.runInContext(code('_shared/email-provider-evidence.ts'),c);
@@ -44,6 +55,18 @@ test('delivery confirms only an exact receipt and reread of the same send/revisi
  assert.equal(f.events[0].provider_reference,'fixture-log-reference');assert.equal(f.row.delivery_status,'delivered');
  assert.equal(f.calls.filter(c=>c.method==='GET').length,1);assert.equal(f.calls[1].url.searchParams.get('client_reference'),'EV:'+ID+':1');
  assert.ok(f.events[0].key.includes(ID));
+});
+test('live nested format fetches bounded detail and persists only recipient delivery',async()=>{
+ const f=fixture({nested:true}),r=await f.run();assert.equal(r.ok,true);assert.equal(f.calls.length,3);assert.equal(f.events.length,1);assert.equal(f.row.delivery_status,'delivered');
+});
+test('detail for another recipient is not a delivery receipt',async()=>{
+ const f=fixture({nested:true,wrongDetailRecipient:true});await f.run();assert.equal(f.events.length,0);assert.equal(f.row.delivery_status,null);
+});
+test('detail request failure never stamps or confirms the send',async()=>{
+ const f=fixture({nested:true,detailError:true});await assert.rejects(f.run());assert.equal(f.updates.length,0);assert.equal(f.events.length,0);
+});
+test('configuration drift before detail fetch prevents the second provider request',async()=>{
+ const f=fixture({nested:true,configurationChangeAt:3});await assert.rejects(f.run(),/delivery_configuration_changed/);assert.equal(f.calls.length,2);assert.equal(f.updates.length,0);assert.equal(f.events.length,0);
 });
 for(const [name,payload]of[
  ['malformed data',{status:'success',data:{}}],

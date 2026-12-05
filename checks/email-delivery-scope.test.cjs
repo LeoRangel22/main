@@ -37,10 +37,17 @@ function fixture(options={}) {
   const u=new URL(url);calls.push({url:u,method:opts.method||'GET'});
   assert.equal(rows[0].delivery_checked_at!==null&&rows[1].delivery_checked_at!==null,true,'claims precede external calls');
   if(u.pathname==='/oauth/v2/token'){assert.equal(u.origin,'https://accounts.zoho.com');if(options.authError)throw Error('private-error-not-to-be-returned');return options.noToken?{}:{access_token:'synthetic-not-a-credential'};}
+  const nested=row=>({request_id:row.provider_id,email_info:{mailagent_key:'synthetic-agent',to:[{address:row.destination}],email_reference:row.provider_id,status:'processed'},email_delivery_details:{}});
+  if(options.nested&&u.pathname.startsWith('/v1.1/email/email-reference/')){
+   const row=rows.find(r=>r.provider_id===u.pathname.split('/').pop());assert.ok(row&&ids.slice(0,2).includes(row.id));
+   const data=nested(row);data.email_delivery_details.delivery=[{recipient:row.destination,delivery_time:'2026-01-01T10:00:00Z'}];
+   return{status:'success',data};
+  }
   assert.equal(u.origin,'https://cpaas.zoho.com');assert.equal(u.pathname,'/v1.1/email');assert.equal(opts.method,undefined);assert.equal(u.searchParams.get('mailagent_key'),'synthetic-agent');
   const row=rows.find(r=>r.provider_id===u.searchParams.get('request_id'));assert.ok(row&&ids.slice(0,2).includes(row.id));assert.equal(u.searchParams.get('to'),row.destination);assert.equal(u.searchParams.get('client_reference'),'EV:'+row.id+':'+row.attempts);
   if(options.providerError)throw Error('private-error-not-to-be-returned');
   if(options.expireDuringRequest)now+=700000;
+  if(options.nested){assert.equal(u.searchParams.get('limit'),'25');return{status:'success',data:{logs:[nested(row)]}};}
   const data={request_id:row.provider_id,mailagent_key:'synthetic-agent',to:row.destination,status:options.status||'delivered',email_reference:'synthetic-mail-reference'};
   if(options.clientReferenceMismatch)data.client_reference='EV:another-send:1';
   if(options.mismatch)data[options.mismatch]='other';
@@ -48,6 +55,8 @@ function fixture(options={}) {
  };
  const context=vm.createContext({URL,URLSearchParams,Date:Clock,Set,Number,providerFetch,Deno:{env:{get:k=>options.missingOAuth||options.missingNames?.includes(k)?undefined:k.includes('URL')?undefined:'synthetic-not-a-credential'}}});
  vm.runInContext(source('_shared/email-provider-evidence.ts'),context);
+ vm.runInContext(source('_shared/email-delivery.ts'),context);
+ context.providerFetch=providerFetch;
  vm.runInContext(source('_shared/email-delivery-scope.ts'),context);
  const run=()=>vm.runInContext('reconcileScopedEmailDeliveries',context)(worker,payload);
  const assertIsolated=()=>{assert.equal(JSON.stringify(rows[2]),originalThird);assert.equal(cfg.enabled,false);assert.equal(cfg.delivery_sync_ready,false);assert.ok(events.every(e=>ids.slice(0,2).includes(e.send_id)));};
@@ -55,6 +64,8 @@ function fixture(options={}) {
  return{run,prepare,rows,payload,calls,updates,events,worker,assertIsolated};
 }
 test('only two approved sends are queried and persisted; third row and gates remain unchanged',async()=>{const f=fixture(),r=await f.run();assert.equal(r.ok,true);assert.equal(f.calls.length,3);assert.equal(f.events.length,2);assert.equal(r.automaticSyncChanged,false);assert.equal(r.messageAttempted,false);assert.ok(!JSON.stringify(r).includes('@'));assert.ok(!JSON.stringify(r).includes('synthetic-mail-reference'));f.assertIsolated();});
+test('scoped nested delivery queries only two claimed messages and their details',async()=>{const f=fixture({nested:true}),r=await f.run();assert.equal(r.ok,true);assert.equal(f.calls.length,5);assert.equal(f.events.length,2);f.assertIsolated();});
+test('scope expiration during list prevents detail fetch and persistence',async()=>{const f=fixture({nested:true,expireDuringRequest:true}),r=await f.run();assert.equal(r.code,'window_or_configuration_changed');assert.equal(f.calls.length,2);assert.equal(f.events.length,0);const n=f.calls.length;await f.run();assert.equal(f.calls.length,n);f.assertIsolated();});
 
 test('metadata preparation returns exact references and presence, without OAuth, provider or write',async()=>{const f=fixture({config:{secret:'private-fixture-secret',delivery_job_key:'private-fixture-job'}}),r=await f.prepare();assert.equal(r.ok,true);assert.deepEqual(Array.from(r.references,p=>p.sendId),ids.slice(0,2));assert.equal(r.references[0].revision,2);assert.equal(r.diagnostic.automaticSyncOff,true);assert.equal(r.diagnostic.deliveryRead.refreshToken,true);assert.equal(f.calls.length,0);assert.equal(f.updates.length,0);assert.equal(f.events.length,0);assert.ok(!JSON.stringify(r).includes('@'));assert.ok(!JSON.stringify(r).includes('private-fixture'));assert.ok(!JSON.stringify(r).includes('synthetic-not-a-credential'));f.assertIsolated();});
 for(const name of ['EVENT_ZOHO_CLIENT_ID','EVENT_ZOHO_CLIENT_SECRET','EVENT_ZOHO_REFRESH_TOKEN'])test(`missing ${name} is metadata-only setup pending`,async()=>{const f=fixture({missingNames:[name]}),r=await f.prepare();assert.equal(r.ok,false);assert.equal(r.code,'setup_pending');assert.equal(Object.values(r.diagnostic.deliveryRead).filter(Boolean).length,2);assert.equal(f.calls.length,0);assert.equal(f.updates.length,0);f.assertIsolated();});
