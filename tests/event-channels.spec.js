@@ -1,6 +1,11 @@
 const {test,expect}=require('@playwright/test');
 const {expectNoHorizontalOverflow,collectBrowserErrors,expectNoBrowserErrors}=require('./support');
 async function central(page){await page.goto('/index.html?qa=1');await page.locator('#eventOperations summary').click();}
+test('consulta validada continua pendente até a ativação efetiva do canal',async({page})=>{
+ await central(page);await page.evaluate(()=>{eventOps.channelHealth=[{provider:'zepto',enabled:false,account_configured:true,delivery_sync_ready:true}];renderEventOperations();});
+ await page.locator('[data-ops-tab="channels"]').click();await expect(page.locator('#eventOperations')).toContainText('Consulta validada · ativação do canal pendente');await expect(page.locator('#eventOperations')).not.toContainText('a cada 5 minutos habilitada');
+ await page.evaluate(()=>{eventOps.channelHealth[0].enabled=true;renderEventOperations();});await expect(page.locator('#eventOperations')).toContainText('Consulta automática a cada 5 minutos habilitada');
+});
 test('canais mostram pendências sem afirmar entrega',async({page})=>{const errors=collectBrowserErrors(page);await central(page);await page.locator('[data-ops-tab="channels"]').click();await expect(page.locator('#eventOperations')).toContainText('Ativação pendente');await expect(page.locator('#eventOperations')).toContainText('Respostas de e-mail');await page.locator('[data-ops-channel="zapi"]').click();await expect(page.locator('dialog')).toHaveCount(0);await expectNoBrowserErrors(errors);});
 test('mensagem ambígua só entra na conversa após vínculo revisado',async({page})=>{
  await central(page);await page.evaluate(()=>{eventOps.providerEvents=[{id:'provider-fixture',kind:'inbound',state:'triage',channel:'whatsapp',destination:'5521999999999',body:'Quero alterar o horário',occurred_at:new Date().toISOString()}];renderEventOperations();});
