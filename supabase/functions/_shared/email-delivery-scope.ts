@@ -1,5 +1,5 @@
-import { providerFetch } from './email-delivery.ts';
-import { emailDeliveryPin,emailLogEvidence } from './email-provider-evidence.ts';
+import { providerFetch,fetchEmailDeliveryEvidence } from './email-delivery.ts';
+import { emailDeliveryPin } from './email-provider-evidence.ts';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const fields = (value: any, keys: string[]) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value, k));
@@ -78,15 +78,15 @@ export async function reconcileScopedEmailDeliveries(worker: any, scope: any) {
     const token = await providerFetch(accounts + '/oauth/v2/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', client_id: Deno.env.get(required[0])!, client_secret: Deno.env.get(required[1])!, refresh_token: Deno.env.get(required[2])! }) });
     if (typeof token?.access_token !== 'string' || !token.access_token) return fail('read_authentication_uncertain');
     for (const row of sends) {
-      if (!await configuration() || !requestFits()) return fail('window_or_configuration_changed');
-      const url = new URL(api + '/v1.1/email');
-      url.search = new URLSearchParams({ request_id: row.provider_id, mailagent_key: scope.agent, to: row.destination, client_reference: 'EV:' + row.id + ':' + row.attempts, limit: '100' }).toString();
-      let logs;
-      try { logs = await providerFetch(url.href, { headers: { Authorization: 'Zoho-oauthtoken ' + token.access_token } }); }
-      catch { results.push({ sendId: row.id, state: 'uncertain' }); return fail('provider_result_uncertain'); }
-      if (!await configuration() || !open()) return fail('window_or_configuration_changed');
       const pin=emailDeliveryPin(row);let evidence;
-      try{evidence=emailLogEvidence(logs,pin,scope.agent);}catch{return fail('provider_result_invalid');}
+      try { evidence = await fetchEmailDeliveryEvidence(api,token.access_token,pin,scope.agent,async()=>{
+        if(!await configuration()||!requestFits())throw Error('window_or_configuration_changed');
+      }); }
+      catch(error) {
+        if(error instanceof Error&&error.message==='window_or_configuration_changed')return fail('window_or_configuration_changed');
+        results.push({ sendId: row.id, state: 'uncertain' }); return fail('provider_result_uncertain');
+      }
+      if (!await configuration() || !open()) return fail('window_or_configuration_changed');
       if(!evidence)return fail('provider_correlation_uncertain');
       if(!evidence.delivered){results.push({sendId:row.id,state:'not_confirmed'});continue;}
       // Do not reuse the broad poller's key: an old pending event may already
