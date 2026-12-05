@@ -108,14 +108,24 @@ export function emailDetailedLogEvidence(payload:any,pin:ReturnType<typeof email
  const details=row.email_delivery_details;
  if(!details||typeof details!=='object'||Array.isArray(details))throw Error('delivery_payload_invalid');
  // Unknown or contradictory outcomes require review rather than a delivered badge.
- if(Object.keys(details).some(k=>k!=='delivery'))throw new EmailDeliveryHistoryReview(details,pin.destination);
+ if(Object.keys(details).some(k=>!['delivery','softbounce'].includes(k)))throw new EmailDeliveryHistoryReview(details,pin.destination);
+ const hasSoftbounce=Object.hasOwn(details,'softbounce');
+ if(hasSoftbounce&&(!Array.isArray(details.softbounce)||!details.softbounce.length||details.softbounce.length>100))throw new EmailDeliveryHistoryReview(details,pin.destination);
+ if(hasSoftbounce&&!Object.hasOwn(details,'delivery'))throw new EmailDeliveryHistoryReview(details,pin.destination);
  if(!Object.hasOwn(details,'delivery'))return{delivered:false,reference};
  if(!Array.isArray(details.delivery)||details.delivery.length>100)throw Error('delivery_payload_invalid');
  const exact=details.delivery.filter((r:any)=>typeof r?.recipient==='string'&&r.recipient.trim().toLowerCase()===pin.destination);
  if(exact.length>1)throw Error('delivery_evidence_ambiguous');
- if(!exact.length)return{delivered:false,reference};
+ if(!exact.length){if(hasSoftbounce)throw new EmailDeliveryHistoryReview(details,pin.destination);return{delivered:false,reference};}
  const receipt=exact[0],time=Date.parse(receipt.delivery_time);
  if(typeof receipt.delivery_time!=='string'||!Number.isFinite(time)||time>Date.now()+60000||Object.hasOwn(receipt,'error')||Object.hasOwn(receipt,'error_code'))throw Error('delivery_payload_invalid');
+ // Observed CPaaS history: softbounce[].time precedes delivery[].delivery_time.
+ // Every temporary failure must belong to this recipient and be strictly older.
+ // A later/equal, malformed, foreign or unknown outcome remains under review.
+ if(hasSoftbounce&&details.softbounce.some((r:any)=>!r||typeof r!=='object'||Array.isArray(r)||
+  typeof r.recipient!=='string'||r.recipient.trim().toLowerCase()!==pin.destination||
+  typeof r.time!=='string'||!Number.isFinite(Date.parse(r.time))||Date.parse(r.time)>=time||
+  Object.hasOwn(r,'error')||Object.hasOwn(r,'error_code')))throw new EmailDeliveryHistoryReview(details,pin.destination);
  return{delivered:true,reference};
 }
 export async function emailDeliveryEventKey(pin:ReturnType<typeof emailDeliveryPin>){

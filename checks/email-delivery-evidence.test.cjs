@@ -43,6 +43,7 @@ function fixture(options={}){
      if(options.detailError)return new Response('{}',{status:503});
      nested.email_delivery_details={delivery:[{recipient:options.wrongDetailRecipient?'other@example.test':log.to,delivery_time:'2026-01-01T10:00:00Z'}]};
      if(options.reviewHistory&&!following)nested.email_delivery_details[options.reviewHistory]=[{recipient:log.to,private_value:'must-not-log'}];
+     if(options.recoveredSoftbounce)nested.email_delivery_details.softbounce=[{recipient:log.to,time:'2026-01-01T09:59:00Z'}];
      return new Response(JSON.stringify({status:'success',data:nested}));
     }
     assert.equal(u.searchParams.get('limit'),'25');
@@ -62,6 +63,9 @@ test('delivery confirms only an exact receipt and reread of the same send/revisi
 });
 test('live nested format fetches bounded detail and persists only recipient delivery',async()=>{
  const f=fixture({nested:true}),r=await f.run();assert.equal(r.ok,true);assert.equal(f.calls.length,3);assert.equal(f.events.length,1);assert.equal(f.row.delivery_status,'delivered');
+});
+test('recovered temporary failure uses the same fenced receipt persistence',async()=>{
+ const f=fixture({nested:true,recoveredSoftbounce:true}),r=await f.run();assert.equal(r.ok,true);assert.equal(f.events.length,1);assert.equal(f.row.delivery_status,'delivered');assert.equal(f.warnings.length,0);
 });
 test('legacy sends without a reviewed revision stay untouched and do not fail the batch',async()=>{
  const f=fixture({legacyRevision:true}),r=await f.run();assert.equal(r.ok,true);assert.equal(f.calls.length,1);assert.equal(f.updates.length,0);assert.equal(f.events.length,0);assert.equal(f.row.reviewed_revision,null);assert.equal(f.row.delivery_checked_at,null);
