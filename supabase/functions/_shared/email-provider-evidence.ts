@@ -81,7 +81,7 @@ export function emailDetailedLogEvidence(payload:any,pin:ReturnType<typeof email
  const details=row.email_delivery_details;
  if(!details||typeof details!=='object'||Array.isArray(details))throw Error('delivery_payload_invalid');
  // Unknown or contradictory outcomes require review rather than a delivered badge.
- if(Object.keys(details).some(k=>k!=='delivery'))throw Error('delivery_payload_invalid');
+ if(Object.keys(details).some(k=>k!=='delivery'))throw Error('delivery_history_review_required');
  if(!Object.hasOwn(details,'delivery'))return{delivered:false,reference};
  if(!Array.isArray(details.delivery)||details.delivery.length>100)throw Error('delivery_payload_invalid');
  const exact=details.delivery.filter((r:any)=>typeof r?.recipient==='string'&&r.recipient.trim().toLowerCase()===pin.destination);
