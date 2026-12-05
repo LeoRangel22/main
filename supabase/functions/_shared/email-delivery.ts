@@ -32,7 +32,9 @@ export async function syncEmailDeliveries(worker:any){
  const token=await providerFetch(accounts+'/oauth/v2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',client_id:Deno.env.get(required[0])!,client_secret:Deno.env.get(required[1])!,refresh_token:Deno.env.get(required[2])!})});
  if(typeof token?.access_token!=='string'||!token.access_token)throw Error('Permissão OAuth de leitura indisponível');
  const fields='id,proposal_id,reviewed_revision,channel,status,provider_id,destination,attempts,delivery_checked_at,delivery_status';
- const {data:sends,error:sendsError}=await worker.from('event_outbox').select(fields).eq('channel','email').eq('status','accepted').or('delivery_status.is.null,delivery_status.eq.accepted,delivery_status.eq.uncertain').not('provider_id','is',null).gte('created_at',new Date(Date.now()-60*864e5).toISOString()).order('delivery_checked_at',{ascending:true,nullsFirst:true}).order('created_at',{ascending:true}).limit(5);
+ // Legacy sends without a reviewed revision cannot be pinned safely. Exclude
+ // them before the batch limit; never infer their revision or block newer sends.
+ const {data:sends,error:sendsError}=await worker.from('event_outbox').select(fields).eq('channel','email').eq('status','accepted').or('delivery_status.is.null,delivery_status.eq.accepted,delivery_status.eq.uncertain').not('provider_id','is',null).not('reviewed_revision','is',null).gte('reviewed_revision',1).gte('created_at',new Date(Date.now()-60*864e5).toISOString()).order('delivery_checked_at',{ascending:true,nullsFirst:true}).order('created_at',{ascending:true}).limit(5);
  if(sendsError||!Array.isArray(sends)||sends.length>5)throw Error('Registro de envios indisponível');
  const pins=sends.map(emailDeliveryPin);let confirmed=0;
  for(let index=0;index<sends.length;index++){
