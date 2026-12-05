@@ -1,8 +1,21 @@
-import { emailProviderJson,emailDeliveryPin,emailLogEvidence,emailDeliveryEventKey } from './email-provider-evidence.ts';
+import { emailProviderJson,emailDeliveryPin,emailLogEvidence,emailDetailedLogEvidence,emailDeliveryEventKey } from './email-provider-evidence.ts';
 export async function providerFetch(url:string,options:RequestInit={}){
  const res=await fetch(url,{...options,signal:AbortSignal.timeout(15000),redirect:'error'});
  if(!res.ok){try{await res.body?.cancel();}catch{}throw Error('O provedor recusou a consulta/configuração. Confira as credenciais e permissões.');}
  return await emailProviderJson(res);
+}
+export async function fetchEmailDeliveryEvidence(api:string,accessToken:string,pin:ReturnType<typeof emailDeliveryPin>,agent:string,beforeRequest:()=>Promise<void>=async()=>{}){
+ const url=new URL(api+'/v1.1/email');
+ // The live CPaaS API rejects limit=100 (GE_115); 25 is accepted.
+ url.search=new URLSearchParams({request_id:pin.provider_id,mailagent_key:agent,to:pin.destination,client_reference:'EV:'+pin.id+':'+pin.attempts,limit:'25'}).toString();
+ const headers={Authorization:'Zoho-oauthtoken '+accessToken};
+ await beforeRequest();
+ const logs=await providerFetch(url.href,{headers});
+ const evidence=emailLogEvidence(logs,pin,agent);
+ if(!evidence||!('needsDetail' in evidence))return evidence;
+ await beforeRequest();
+ const detail=await providerFetch(api+'/v1.1/email/email-reference/'+encodeURIComponent(evidence.reference),{headers});
+ return emailDetailedLogEvidence(detail,pin,agent,evidence.reference);
 }
 export async function syncEmailDeliveries(worker:any){
  const required=['EVENT_ZOHO_CLIENT_ID','EVENT_ZOHO_CLIENT_SECRET','EVENT_ZOHO_REFRESH_TOKEN'];
@@ -23,10 +36,8 @@ export async function syncEmailDeliveries(worker:any){
  if(sendsError||!Array.isArray(sends)||sends.length>5)throw Error('Registro de envios indisponível');
  const pins=sends.map(emailDeliveryPin);let confirmed=0;
  for(let index=0;index<sends.length;index++){
-  const send=sends[index],pin=pins[index];await current();
-  const url=new URL(api+'/v1.1/email');url.search=new URLSearchParams({request_id:pin.provider_id,mailagent_key:config.expected_account,to:pin.destination,client_reference:'EV:'+pin.id+':'+pin.attempts,limit:'100'}).toString();
-  const logs=await providerFetch(url.href,{headers:{Authorization:'Zoho-oauthtoken '+token.access_token}});
-  const evidence=emailLogEvidence(logs,pin,config.expected_account);await current();
+  const send=sends[index],pin=pins[index];
+  const evidence=await fetchEmailDeliveryEvidence(api,token.access_token,pin,config.expected_account,current);await current();
   // A new attempt or competing revision cannot inherit an old query/receipt.
   let claim=worker.from('event_outbox').update({delivery_checked_at:new Date().toISOString()});
   for(const [key,value]of Object.entries(pin))claim=claim.eq(key,value);
