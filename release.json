@@ -1,5 +1,5 @@
 {
-  "commit": "0a938ead105d05ddccba6299ad4f8a73e350b585",
+  "commit": "0a4c00b5f7c15e87addde09499cdc50944065e61",
   "schemaHead": "20261120210000_lead_webhook_vault_auth.sql",
   "supabaseVersion": "2.57.4",
   "assets": {
