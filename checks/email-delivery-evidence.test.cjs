@@ -104,7 +104,9 @@ for(const reviewHistory of ['softbounce','bounce','unknown_outcome'])test('unsup
  assert.equal(r.ok,false);assert.equal(r.confirmed,1);assert.equal(r.reviewRequired,1);
  assert.equal(JSON.stringify(f.row),before);assert.equal(f.rows[1].delivery_status,'delivered');
  assert.equal(f.events.length,1);assert.equal(f.events[0].send_id,f.rows[1].id);assert.equal(f.updates.length,1);assert.equal(f.calls.length,5);
- assert.deepEqual(JSON.parse(f.warnings[0]),{event:'event_email_delivery_review',code:'delivery_history_review_required',send_id:ID});
+ const {history,...warning}=JSON.parse(f.warnings[0]);
+ assert.deepEqual(warning,{event:'event_email_delivery_review',code:'delivery_history_review_required',send_id:ID});
+ assert.equal(history.version,1);assert.equal(history.shape.type,'object');
  assert.ok(!JSON.stringify(r).includes('@'));assert.ok(!f.warnings.join('').includes('must-not-log'));
 });
 test('configuration change while isolating history aborts before the next send',async()=>{

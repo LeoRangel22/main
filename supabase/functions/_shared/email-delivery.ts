@@ -1,4 +1,4 @@
-import { emailProviderJson,emailDeliveryPin,emailLogEvidence,emailDetailedLogEvidence,emailDeliveryEventKey } from './email-provider-evidence.ts';
+import { emailProviderJson,emailDeliveryPin,emailLogEvidence,emailDetailedLogEvidence,emailDeliveryEventKey,EmailDeliveryHistoryReview } from './email-provider-evidence.ts';
 export async function providerFetch(url:string,options:RequestInit={}){
  const res=await fetch(url,{...options,signal:AbortSignal.timeout(15000),redirect:'error'});
  if(!res.ok){try{await res.body?.cancel();}catch{}throw Error('O provedor recusou a consulta/configuração. Confira as credenciais e permissões.');}
@@ -49,7 +49,7 @@ export async function syncEmailDeliveries(worker:any){
    if(!(error instanceof Error)||error.message!=='delivery_history_review_required')throw error;
    await current();
    reviewRequired++;
-   console.warn(JSON.stringify({event:'event_email_delivery_review',code:'delivery_history_review_required',send_id:pin.id}));
+   console.warn(JSON.stringify({event:'event_email_delivery_review',code:'delivery_history_review_required',send_id:pin.id,...(error instanceof EmailDeliveryHistoryReview?{history:error.diagnostic}:{})}));
    continue;
   }
   await current();
