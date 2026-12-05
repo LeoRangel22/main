@@ -73,6 +73,33 @@ function emailNestedCorrelation(row:any,pin:ReturnType<typeof emailDeliveryPin>)
   if(Object.hasOwn(value,'client_reference')&&value.client_reference!=='EV:'+pin.id+':'+pin.attempts)throw Error('delivery_correlation_invalid');
  }
 }
+// Diagnostic schema only: fixed field names, types, counts, normalized timestamps
+// and recipient equality. Never retain provider text, addresses, tokens or IDs.
+export function emailHistoryDiagnostic(details:any,destination:string){
+ const allowed=new Set(['delivery','softbounce','soft_bounce','hardbounce','hard_bounce','bounce','bounces','deferred','processed','opened','opens','clicks','recipient','delivery_time','bounce_time','bounced_time','time','timestamp','reason','message','error','error_code','smtp_response','smtp_code','status','code','address','email','attempts','retry_time']);
+ const times=new Set(['delivery_time','bounce_time','bounced_time','time','timestamp','retry_time']);
+ let remaining=80;
+ const shape=(value:any,key='',depth=0):any=>{
+  if(--remaining<0)return{type:'limited'};
+  if(value===null)return{type:'null'};
+  if(Array.isArray(value))return{type:'array',count:value.length,samples:depth<3?value.slice(0,3).map(v=>shape(v,'',depth+1)):[]};
+  if(typeof value==='object'){
+   const keys=Object.keys(value),known=keys.filter(k=>allowed.has(k)).sort();
+   return{type:'object',unknownFields:keys.length-known.length,fields:depth<4?known.slice(0,20).map(k=>({key:k,...shape(value[k],k,depth+1)})):[]};
+  }
+  if(typeof value==='string'&&['recipient','address','email'].includes(key))return{type:'string',recipientMatches:value.trim().toLowerCase()===destination};
+  if(typeof value==='string'&&times.has(key)){
+   const ms=value.length<=40?Date.parse(value):NaN;
+   return{type:'string',validTime:Number.isFinite(ms),...(Number.isFinite(ms)?{iso:new Date(ms).toISOString()}:{} )};
+  }
+  return{type:typeof value};
+ };
+ return{version:1,shape:shape(details)};
+}
+export class EmailDeliveryHistoryReview extends Error{
+ diagnostic:ReturnType<typeof emailHistoryDiagnostic>;
+ constructor(details:any,destination:string){super('delivery_history_review_required');this.diagnostic=emailHistoryDiagnostic(details,destination);}
+}
 export function emailDetailedLogEvidence(payload:any,pin:ReturnType<typeof emailDeliveryPin>,agent:string,reference:string){
  if(!payload||payload.status!=='success'||Object.hasOwn(payload,'error')||Object.hasOwn(payload,'error_code')||!payload.data||Array.isArray(payload.data))throw Error('delivery_payload_invalid');
  const row=payload.data;
@@ -81,7 +108,7 @@ export function emailDetailedLogEvidence(payload:any,pin:ReturnType<typeof email
  const details=row.email_delivery_details;
  if(!details||typeof details!=='object'||Array.isArray(details))throw Error('delivery_payload_invalid');
  // Unknown or contradictory outcomes require review rather than a delivered badge.
- if(Object.keys(details).some(k=>k!=='delivery'))throw Error('delivery_history_review_required');
+ if(Object.keys(details).some(k=>k!=='delivery'))throw new EmailDeliveryHistoryReview(details,pin.destination);
  if(!Object.hasOwn(details,'delivery'))return{delivered:false,reference};
  if(!Array.isArray(details.delivery)||details.delivery.length>100)throw Error('delivery_payload_invalid');
  const exact=details.delivery.filter((r:any)=>typeof r?.recipient==='string'&&r.recipient.trim().toLowerCase()===pin.destination);
