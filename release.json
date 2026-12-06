@@ -1,5 +1,5 @@
 {
-  "commit": "5c39c02698dfc9bfa0fdba8771b6424c7db31538",
+  "commit": "44c10394f4bcaff2b7f3519eb1273d9fe311782f",
   "schemaHead": "20261120210000_lead_webhook_vault_auth.sql",
   "supabaseVersion": "2.57.4",
   "assets": {
@@ -24,7 +24,7 @@
     "aditivos.js": "bd917e4792c3b1d8d9afff977e1454ed41f3570811945b8fccab80f065761775",
     "amendment-ui.js": "9a74eae2250de13a35378d2aa4beceb1fb25f81c0023db28086674f3ee6e30f4",
     "amendment.css": "2d1c75bf1432f318407aaba95c52850c4d0803926b533cc2419e960d898b5ffb",
-    "index.html": "f3d818e254ce2371a8f84c5e05fde3631c1cee3c5ea8f2b6c0aa42291e0663d4",
+    "index.html": "e547340cbd7ba4bd6c1018651ad5378b7f9cd26991d8350f28618c065491ca22",
     "aprovacoes.html": "a821d0dec554a28be5f122c68b169697ae7711e6e0e2e5f7bbaf1b35394d80d0",
     "aprovacoes.js": "44967ae560174a8ebb65bbecd1ed7ca46fd380644ce94a8a44f04a8232c9d93b",
     "approval-config.js": "4067d25492a129f829e7626027946cbbb63b704a16ca7151b5a5fc58b626d310",
@@ -37,8 +37,8 @@
     "proposta.html": "6309ec8727510b75c9a33d53913444015cead53edf1a1102cfed7b6396b319d3",
     "styles.css": "c58bec521ae93f3740ff913f1f60ba966839318d7dc38c94726f1099f780ea0e",
     "app.js": "e1dea8b846d94d7ab2ea194764c22c1fa7f82429ff450cb209a762b6dd6ef42c",
-    "event-readiness.js": "3cab5e1ee5b9c4bfbaff99d21a00c91a016d5a63ea8b90749e9cdf05150d592d",
-    "event-operations.js": "cb01cff0908e77d988e8baa763909fd243be67341a0c0ba5fbbbd4928b589958",
+    "event-readiness.js": "b5319f058714940d211ffc623e78509c9e23f04fb4a16ed4bebbd5d900e738e1",
+    "event-operations.js": "70f5f72500b0f48ea52caa5b87f657b120a2a7849a30b5438908b0e6e724fd28",
     "analytics.js": "0ad4d90cb1097a990df4a98efa5800cb6d52fb5e82d1c7e25fedde7b41e2f278",
     "form-guidance.js": "51311f186fe1dd722a6f896273a0e4e71fcd38e74eef9c0ae80084374b0440b5",
     "formulario.js": "1f81d1cb9ae89facc90ff1b90ba84981354d30b95a4af565c6f51fb641511ad3",

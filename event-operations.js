@@ -198,7 +198,7 @@ window.runEventOperationsRpc = eventOpsRpc;
 function opsMessageStatus(m) { const status=({accepted:"Aceito pelo canal · entrega não confirmada",delivered:m.channel==="email"?"Entrega confirmada pelo servidor de destino":"Entrega confirmada",read:"Leitura informada pelo canal",manual_sent:"Envio manual confirmado pela equipe",failed:"Falha informada pelo canal",paused:"Pausado antes da tentativa · exige revisão",uncertain:"Resultado incerto · conferir o canal",sending:"Envio em andamento · não repetir"})[m.delivery_status||m.status]||"";const engagement=({opened:"Abertura informada · pode ser automática",clicked:"Clique informado · pode ser automático",softbounce:"Devolução temporária informada",complaint:"Reclamação de spam informada"})[m.engagement]||"";return [status,engagement].filter(Boolean).join(" · "); }
 function renderEventOperations() {
   let root=document.querySelector("#eventOperations");
-  if(!root){root=document.createElement("section");root.id="eventOperations";root.className="event-operations";document.querySelector("#salesCommand")?.after(root);root.addEventListener("click",handleEventOpsClick);root.addEventListener("change",(e)=>{if(e.target.matches("[data-ops-selector]")){eventOps.opportunity=e.target.value;renderEventOperations();}});}
+  if(!root){root=document.createElement("section");root.id="eventOperations";root.className="event-operations";document.querySelector("#salesCommand")?.after(root);root.addEventListener("click",handleEventOpsClick);root.addEventListener("change",(e)=>{if(e.target.matches("[data-ops-selector]")){eventOps.opportunity=e.target.value;renderEventOperations();}if(e.target.matches("[data-ops-exception-filter]")){eventOps.exceptionFilters={...eventOps.exceptionFilters,[e.target.dataset.opsExceptionFilter]:e.target.value};renderEventOperations();}});}
   root.hidden=!state.session;
   if(!state.session){resetEventReadiness();if(typeof clearEventWorkspaces==='function')clearEventWorkspaces();eventOps.execution=null;Object.assign(eventOps,{messages:[],outbox:[],reservations:[],approvals:[],providerEvents:[],channelHealth:[],handoffs:[],handoffTasks:[],handoffChanges:[],loadedFor:"",opportunity:""});eventOfferDrafts.clear();return;}
   if(state.workspaceMode==='operations'){root.hidden=true;return;}
@@ -217,7 +217,7 @@ function renderEventOperations() {
   ${eventOps.tab==="metrics"&&typeof renderOpsMetrics==='function'?renderOpsMetrics():""}
   ${eventOps.tab==="inbox"?renderOpsTriage():""}
   ${eventOps.tab==="inbox"?(selected?renderOpsInbox(selected):"<p>Escolha um evento para preparar o atendimento.</p>"):""}
-  ${eventOps.tab==="sends"?`<p>Aceito não significa entregue ou lido. Resultado incerto exige conferência antes de repetir.</p><div class="event-ops-list">${eventOps.outbox.map((b)=>`<article class="event-ops-row"><span><strong>${escapeHtml(b.destination)} · ${escapeHtml(b.channel)}</strong><small>${escapeHtml(opsMessageStatus(b))} · ${escapeHtml(formatSavedAt(b.created_at))}</small><small>${escapeHtml(b.detail||"")}</small></span></article>`).join("")||"<p>Nenhum envio no novo registro compartilhado.</p>"}</div>`:""}
+  ${eventOps.tab==="sends"?renderOpsCommunicationExceptions():""}
   ${eventOps.tab==="reservations"?`<p>Capacidade autorizada: ${eventOps.policy.capacity||"a configurar pelo gestor"}. Pré-reserva não confirma pagamento.</p>${isSuperAdminSession()?'<button class="secondary" type="button" data-ops-policy>Configurar capacidade e responsável padrão</button>':""}${selected?renderOpsReservation(selected):""}`:""}</div></details>`;
 }
 function getOpsConversationMessages(item) {
@@ -559,3 +559,26 @@ async function refreshEventChannelInbox(){
 }
 setInterval(refreshEventChannelInbox,30000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshEventChannelInbox();});
+
+// Read-only projection of the authorized dashboard snapshot; never sends or retries.
+function opsCommunicationExceptions(outbox, proposals, opportunities, now=Date.now()) {
+ return outbox.map(row=>{
+  const proposal=proposals.find(p=>p.id===row.proposal_id);
+  const opportunity=opportunities.find(o=>o.id===row.opportunity_id);
+  const revision=Number.isSafeInteger(row.reviewed_revision)&&row.reviewed_revision>0?row.reviewed_revision:null;
+  const version=!proposal||revision===null?'unknown':proposal.is_current===true&&Number(proposal.revision)===revision?'current':'other';
+  const delivery=row.delivery_status||row.status;
+  const confirmed=['delivered','read'].includes(delivery);
+  const category=['uncertain','sending'].includes(row.status)?row.status:delivery==='failed'||row.status==='failed'?'failed':version==='unknown'?'unlinked':version==='other'?'revision':!confirmed?'receipt':'confirmed';
+  const age=Number.isFinite(Date.parse(row.created_at))?Math.max(0,Math.floor((now-Date.parse(row.created_at))/3600000)):null;
+  return {row,revision,version,category,age,owner:opportunity?.responsavel_email||proposal?.responsavel_email||'',name:proposal?.cliente_nome||'Proposta não carregada',canOpen:Boolean(opportunity&&proposal&&proposal.oportunidade_id===opportunity.id)};
+ });
+}
+function renderOpsCommunicationExceptions(){
+ const labels={uncertain:'Resultado incerto',sending:'Em andamento',failed:'Falha registrada',unlinked:'Vínculo incompleto',revision:'Outra revisão',receipt:'Sem recibo de entrega',confirmed:'Entrega registrada'};
+ const actions={uncertain:'Conferir o identificador no provedor; não repetir o envio.',sending:'Consultar o registro existente; não iniciar outra tentativa.',failed:'Revisar a falha e o destinatário antes de decidir novo contato.',unlinked:'Conferir proposta, revisão e referência original. Não vincular por telefone ou horário.',revision:'Conferir a revisão de origem. Este recibo não comprova a entrega da revisão atual.',receipt:'Consultar o recibo da tentativa original. Ausência de recibo não comprova falha.',confirmed:'Entrega registrada para esta tentativa. Não comprova resposta ou aceite comercial.'};
+ const all=opsCommunicationExceptions(eventOps.outbox,state.proposals,state.opportunities),f=eventOps.exceptionFilters||{};
+ const select=(key,label,options)=>`<label>${label}<select aria-label="${escapeHtml(label)}" data-ops-exception-filter="${key}">${options.map(([v,t])=>`<option value="${escapeHtml(v)}" ${(f[key]||'all')===v?'selected':''}>${escapeHtml(t)}</option>`).join('')}</select></label>`;
+ const rows=all.filter(x=>(!f.channel||f.channel==='all'||x.row.channel===f.channel)&&(!f.category||f.category==='all'||x.category===f.category)&&(!f.version||f.version==='all'||x.version===f.version)&&(!f.age||f.age==='all'||x.age!==null&&x.age>=Number(f.age))&&(!f.owner||f.owner==='all'||(x.owner||'unassigned')===f.owner));
+ return `<section aria-label="Central de exceções de comunicação"><h3>Central de exceções de comunicação</h3><p>Leitura dos ${all.length} envios carregados no painel; pode não cobrir todo o histórico. Aceito não significa entregue. Nenhuma ação desta central reenvia mensagens.</p><div class="event-ops-toolbar">${select('channel','Canal',[['all','Todos'],['email','E-mail'],['whatsapp','WhatsApp']])}${select('category','Situação',[['all','Todas'],...Object.entries(labels)])}${select('version','Revisão',[['all','Todas'],['current','Atual'],['other','Outra revisão'],['unknown','Vínculo incompleto']])}${select('age','Idade',[['all','Qualquer idade'],['24','24 horas ou mais'],['168','7 dias ou mais']])}${select('owner','Responsável',[['all','Todos'],['unassigned','Sem responsável'],...[...new Set(all.map(x=>x.owner).filter(Boolean))].sort().map(x=>[x,x])])}</div><p role="status">${rows.length} no filtro · ${all.filter(x=>x.category!=='confirmed').length} exceções no recorte. Atualize o painel para consultar registros novos.</p><div class="event-ops-list">${rows.map(x=>`<article class="event-ops-row" data-communication-state="${x.category}"><span><strong>${escapeHtml(x.name)} · ${escapeHtml(x.row.channel)}</strong><small>${escapeHtml(labels[x.category])} · ${escapeHtml(opsMessageStatus(x.row))}</small><small>Revisão ${x.revision??'não identificada'} · ${x.age===null?'idade desconhecida':x.age+' h'} · ${escapeHtml(x.owner||'Sem responsável')}</small><small>Envio: ${escapeHtml(x.row.id)} · Referência: ${escapeHtml(x.row.provider_id||'ausente')}</small><small>Última consulta de entrega: ${x.row.delivery_checked_at?escapeHtml(formatSavedAt(x.row.delivery_checked_at)):'não registrada'}</small><p>${escapeHtml(actions[x.category])}</p>${x.canOpen?`<button type="button" class="secondary" data-ops-work="${escapeHtml(x.row.opportunity_id)}">Conferir evento</button>`:''}</span></article>`).join('')||'<p>Nenhum envio neste filtro. Isso não comprova ausência de exceções fora do recorte.</p>'}</div></section>`;
+}
