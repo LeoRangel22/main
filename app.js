@@ -15912,17 +15912,19 @@ async function reportProposalSendOutcome(proposal, channel, data, error, context
     <p>${escapeHtml(channel)} · ${escapeHtml(proposal.cliente_nome || "Proposta")} · versão ${escapeHtml(proposal.versao || "atual")}</p>
     <p>${escapeHtml(result.message)}</p>
     ${result.status === "paused" && canRegisterManualProposalSend(current || proposal) ? '<p>Use “Copiar link” para preparar o envio pelo seu canal. Depois use “Registrar envio fora do sistema”, sem repetir o envio automático.</p>' : ""}
-    <button type="submit" class="primary">${result.status === "invalid_destination" ? "Conferir WhatsApp" : "Entendi, voltar ao orçamento"}</button></form>`;
+    <button type="submit" class="primary" value="acknowledge">${result.status === "invalid_destination" ? "Conferir WhatsApp" : "Entendi, voltar ao orçamento"}</button></form>`;
+  document.body.append(dialog);
+  // Let the shared dialog restore its opener before following the correction.
+  showStableSendDialog(dialog);
   dialog.addEventListener("close", () => {
     dialog.remove();
-    if (result.status === "invalid_destination" && state.activeProposalId === proposal.id &&
+    if (dialog.returnValue === "acknowledge" && result.status === "invalid_destination" && state.activeProposalId === proposal.id &&
       context.client === state.supabase && context.user === state.session?.user?.id) {
-      fields.clientPhone.focus();
+      if (typeof salesGuide !== "undefined") { salesGuide.focused = false; renderSalesGuide(); }
+      fields.clientPhone.focus({preventScroll:true});
       fields.clientPhone.scrollIntoView({block:"center"});
     }
   }, {once: true});
-  document.body.append(dialog);
-  showStableSendDialog(dialog);
   return result.status === "accepted";
 }
 
