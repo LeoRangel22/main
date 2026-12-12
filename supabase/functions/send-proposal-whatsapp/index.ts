@@ -52,7 +52,7 @@ Deno.serve(async(req:Request)=>{
   if(error||!proposal)return jsonResponse({ok:false,message:"Proposta não encontrada ou sem permissão."},404);
   const destination=normalizePhone(payload.phone||proposal.cliente_whatsapp||proposal.snapshot?.client?.phone);
   const message=safeText(payload.message)||buildDefaultMessage(payload,proposal);
-  if(!botDestinationIsCanonical(destination))return jsonResponse({ok:false,message:"Revise o WhatsApp completo com DDI e DDD no formato atual. O número não será alterado após a aprovação."},400);
+  if(!botDestinationIsCanonical(destination))return jsonResponse({ok:false,code:"invalid_whatsapp_destination",attempted:false,message:"Confira o código do país e o número completo. No Brasil, use +55, DDD e celular. Para o Chile, use +56 9 e oito dígitos. O número não será alterado após a aprovação."},400);
   if(message.length<10||message.length>6000)return jsonResponse({ok:false,message:"Confira o destinatário e a mensagem (10 a 6.000 caracteres)."},400);
   let preparation;
   if(payload.prepare === true || payload.preparation){

@@ -27,10 +27,10 @@ begin
  assert before_state=jsonb_build_object('proposal',(select to_jsonb(x) from propostas x where id=p.id),'outbox',(select count(*) from event_outbox),'messages',(select count(*) from event_messages),'audit',(select count(*) from event_approval_audit)),'Preparation is not a send, claim, contact or approval';
  assert (event_whatsapp_preparation(p.id,p.revision,'15550002222','Synthetic proposal body','Fixture',null,null,expiry)->>'id')<>plan->>'id';
  assert (event_whatsapp_preparation(p.id,p.revision,'15550001111','Different synthetic body','Fixture',null,null,expiry)->>'id')<>plan->>'id';
- foreach value in array array['552133334444','5215512345678','541112345678','549111512345678','2123456789'] loop
+ foreach value in array array['21900000000','56812345678','5691234567','552133334444','5215512345678','541112345678','549111512345678','2123456789'] loop
   assert not event_private.whatsapp_canonical(value);
  end loop;
- foreach value in array array['5521999999999','525512345678','5491112345678','14155550123','447700900001'] loop
+ foreach value in array array['56900000000','5521999999999','525512345678','5491112345678','14155550123','447700900001'] loop
   assert event_private.whatsapp_canonical(value);
  end loop;
  bad:=false;begin perform event_whatsapp_preparation(p.id,p.revision,'15550001111','Synthetic proposal body','Fixture',null,null,now()-interval '1 minute');exception when others then bad:=true;end;assert bad,'Expired plan refused';

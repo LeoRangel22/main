@@ -222,9 +222,10 @@ async function concurrent(c,name) {
     const watchReadiness=migrationFiles.find(f=>f.endsWith('_approval_watch_effective_readiness.sql'));
     const bridgeHealth=migrationFiles.find(f=>f.endsWith('_bridge_quarantine_health.sql'));
     const whatsappPreparation=migrationFiles.find(f=>f.endsWith('_whatsapp_readonly_preparation.sql'));
+    const chileMobile=migrationFiles.find(f=>f.endsWith('_whatsapp_chile_mobile.sql'));
     const privateSignoffs=migrationFiles.find(f=>f.endsWith('_private_operational_signoffs.sql'));
     const gerenciaIdentity=migrationFiles.find(f=>f.endsWith('_gerencia_operational_identity.sql'));
-    for(const f of migrationFiles.filter(f=>f!==closure&&f!==deferred&&f!==watchReadiness&&f!==bridgeHealth&&f!==whatsappPreparation&&f!==privateSignoffs&&f!==gerenciaIdentity&&f!==continuousMailbox&&f!==anonWrite)) await apply(c,`supabase/migrations/${f}`);
+    for(const f of migrationFiles.filter(f=>f!==closure&&f!==deferred&&f!==watchReadiness&&f!==bridgeHealth&&f!==whatsappPreparation&&f!==chileMobile&&f!==privateSignoffs&&f!==gerenciaIdentity&&f!==continuousMailbox&&f!==anonWrite)) await apply(c,`supabase/migrations/${f}`);
     const legacyOwner=await fixtureOwner(c);
     const legacyClaimsBefore=(await c.query("select current_setting('request.jwt.claims',true) as claims")).rows[0].claims;
     let legacyApproval;
@@ -253,6 +254,7 @@ async function concurrent(c,name) {
     if(bridgeHealth) await apply(c,`supabase/migrations/${bridgeHealth}`);
     if(watchReadiness) await apply(c,`supabase/migrations/${watchReadiness}`);
     if(whatsappPreparation) await apply(c,`supabase/migrations/${whatsappPreparation}`);
+    if(chileMobile) await apply(c,`supabase/migrations/${chileMobile}`);
     if(privateSignoffs) await apply(c,`supabase/migrations/${privateSignoffs}`);
     if(gerenciaIdentity) await apply(c,`supabase/migrations/${gerenciaIdentity}`);
     // The new SQL helpers depend on reviewed_revision introduced by the deferred ledger.

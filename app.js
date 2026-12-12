@@ -5411,7 +5411,7 @@ function getProposalConfidence(items = getProposalReviewItems(), alerts = getSma
   const opportunityAlerts = alerts.filter((item) => item.level === "opportunity").length;
   const score = Math.max(0, Math.min(100, 100 - errors * 24 - warnings * 7 - optionalWarnings * 3 - dangerAlerts * 18 - warningAlerts * 6 - opportunityAlerts * 2));
   const status = errors || dangerAlerts ? "blocked" : score >= 90 ? "ready" : "attention";
-  const label = status === "blocked" ? "Bloqueado" : score >= 95 ? "Pronto para envio automático futuro" : score >= 90 ? "Alta confiança" : "Revisão humana recomendada";
+  const label = status === "blocked" ? "Bloqueado" : score >= 95 ? "Pronta para revisão final" : score >= 90 ? "Alta confiança" : "Revisão humana recomendada";
   const note =
     status === "blocked"
       ? "Ainda há risco de erro. Corrija os obrigatórios."
@@ -7129,9 +7129,9 @@ function getPublicTokenExpiresAt(days = 90) {
 function getFormulaHelp(formula) {
   const help = {
     durationPerPerson: "Para coquetel, café ou pacote por convidado com 1h, 2h e extra. Preencha: 1h, 2h, 1/2h extra e mínimo.",
-    serviceIncluded90PerPerson: "Para Almoço Carioca ou produto com taxa já incluída no valor por pessoa. Preencha: preço 1h30 no campo 1h, extra e mínimo.",
-    perPersonFixed: "Para item por convidado que não muda com a duração. Preencha: preço 1h e mínimo.",
-    fixedPlusPerPerson: "Para workshop ou experiência com valor base + adicional por pessoa acima do mínimo. Preencha: preço fixo, adicional e mínimo.",
+    serviceIncluded90PerPerson: "Informe o valor de 1h30 com taxa inclusa no campo 2h. Preencha também a meia hora extra e o mínimo.",
+    perPersonFixed: "Informe o valor por pessoa em Preço fixo e preencha o mínimo. A duração não muda o valor.",
+    fixedPlusPerPerson: "O valor fixo se soma ao adicional por pessoa faturada, respeitando o mínimo.",
     fixedCoversMinimum: "Para valor fechado que cobre até o mínimo e cobra adicional acima disso. Preencha: preço fixo, adicional e mínimo.",
     fixedTotal: "Para DJ, decoração, audiovisual, taxa ou extra cobrado uma única vez. Preencha: preço fixo.",
   };
@@ -7415,10 +7415,10 @@ function jumpToPipelineStage(stageId) {
   const commercialMap = {lead_recebido:"lead",proposta_pronta:"ready",proposta_enviada:"waiting",negociacao:"negotiation",confirmado:"won"};
   const commercialId = commercialMap[stageId];
   state.activePipelineFilter = commercialId ? "sales:"+commercialId : stageId;
-  pipelineSelectedStage = commercialId ? "sales_"+(commercialId === "negotiation" ? "changes" : commercialId) : String(stageId).replace(/[^a-z0-9_-]/gi, "");
+  pipelineSelectedStage = commercialId ? "sales_"+(commercialId === "negotiation" ? "negotiating" : commercialId) : String(stageId).replace(/[^a-z0-9_-]/gi, "");
   renderPipeline();
   window.requestAnimationFrame(() => {
-    const safeStageId = pipelineViewMode === "list" ? pipelineSelectedStage : commercialId ? "sales_"+(commercialId === "negotiation" ? "changes" : commercialId) : String(stageId).replace(/[^a-z0-9_-]/gi, "");
+    const safeStageId = pipelineViewMode === "list" ? pipelineSelectedStage : commercialId ? "sales_"+(commercialId === "negotiation" ? "negotiating" : commercialId) : String(stageId).replace(/[^a-z0-9_-]/gi, "");
     const stage = document.querySelector(`.pipeline-stage-${safeStageId}`);
     if (!stage) {
       showToast("Etapa ainda não encontrada no funil.");
@@ -10092,6 +10092,7 @@ const salesFunnelStages = [
   {id:"preparation", label:"Propostas em preparação", action:"Concluir a revisão e preparar o envio"},
   {id:"ready", label:"Prontas · falta envio", action:"Escolher o canal; se já enviou por fora, registrar o envio manual"},
   {id:"waiting", label:"Enviadas · aguardam retorno", action:"Acompanhar o cliente no prazo combinado"},
+  {id:"negotiating", label:"Em negociação", action:"Registrar o combinado e agendar o próximo contato"},
   {id:"changes", label:"Retorno · alterações pendentes", action:"Revisar o pedido e preparar a nova versão"},
   {id:"reply", label:"Retorno · responder cliente", action:"Ler a conversa e definir o próximo passo"},
   {id:"approved", label:"Aprovadas · aguardam sinal", action:"Combinar o prazo do sinal e orientar o pagamento"},
@@ -10119,6 +10120,19 @@ function getSalesFunnelState(item, conversation = null, now = Date.now()) {
   const sent = Date.parse(item.sentAt || "");
   if (conversation?.waiting === "team" && (!Number.isFinite(sent) || Date.parse(conversation.message?.occurred_at || "") >= sent)) return result("reply", "Há mensagem do cliente sem retorno registrado da equipe.");
   if (conversation?.waiting === "unknown") return result("review", "Não foi possível determinar o retorno com segurança; confira a conversa.");
+  // The latest explicit stage choice survives dashboard refreshes. Older rows
+  // record the transition as text. A subsequent send starts a new wait.
+  if (item.status === "negociacao") {
+    const history = item.snapshot?.commercialHistory;
+    const latest = Array.isArray(history) && history.find(entry => ["etapa", "envio", "email_envio", "whatsapp_envio"].includes(entry?.type));
+    const moved = latest?.type === "etapa" && (latest.toStatus ? latest.toStatus === "negociacao" : /→\s*Em negociação\.?$/i.test(latest.detail || ""));
+    const movedAt = Date.parse(latest?.at || "");
+    if (moved && Number.isFinite(movedAt) && (!item.sentAt || movedAt >= sent)) {
+      return result("negotiating", Number.isFinite(sent) && sent <= now
+        ? "A equipe moveu a proposta para negociação após o envio. Registre o próximo contato."
+        : "A equipe marcou a negociação. Esta versão ainda não tem envio registrado.");
+    }
+  }
   if (Number.isFinite(sent) && sent <= now) return result("waiting", "Envio registrado. Entrega, leitura e eventuais respostas devem ser conferidas na conversa.");
   if (item.status === "proposta_pronta" || item.publicationStatus === "ready") return result("ready", `Versão ${item.version || "atual"} pronta, ainda sem envio registrado desta versão. Envie pelo canal escolhido ou registre o envio que já fez fora do sistema.`);
   return result("review", "A etapa comercial, sozinha, não comprova envio da proposta.");
@@ -10181,7 +10195,7 @@ function renderPipelineMetrics(items = getPipelineItems()) {
   counts.lead = commercialStates.filter((entry) => entry.id === "lead").length;
   counts.pronta = commercialStates.filter((entry) => entry.id === "ready").length;
   counts.semResposta = commercialStates.filter((entry) => entry.id === "waiting").length;
-  counts.negociacao = commercialStates.filter((entry) => ["changes","reply","approved"].includes(entry.id)).length;
+  counts.negociacao = commercialStates.filter((entry) => ["negotiating","changes","reply","approved"].includes(entry.id)).length;
   counts.sinal = commercialStates.filter((entry) => entry.id === "won").length;
   items.forEach((item) => {
     if (item.stage === "desfecho_pendente") return;
@@ -10727,7 +10741,7 @@ function getPipelineQuickFilterDefinitions() {
 function getFilteredPipelineItems(items = getPipelineItems()) {
   items = items.filter((item) => FunnelView.matches(item, fields.pipelineSearchInput?.value || ""));
   const activeFilter = state.activePipelineFilter || "all";
-  if (activeFilter === "sales:negotiation") return getSalesFunnelItems(items).filter(item=>["changes","reply","approved"].includes(getSalesFunnelStateForItem(item)?.id));
+  if (activeFilter === "sales:negotiation") return getSalesFunnelItems(items).filter(item=>["negotiating","changes","reply","approved"].includes(getSalesFunnelStateForItem(item)?.id));
   if (activeFilter.startsWith("sales:")) return getSalesFunnelItems(items).filter(item=>getSalesFunnelStateForItem(item)?.id === activeFilter.slice(6));
   const definition = getPipelineQuickFilterDefinitions().find((filter) => filter.id === activeFilter);
   if (activeFilter === "all") return items;
@@ -11370,6 +11384,7 @@ function getClientNextAction(item) {
     changes: "Revisar o pedido de alteração e preparar a próxima versão, preservando o acordo anterior.",
     approved: "Conferir a versão e as condições aceitas, depois verificar o sinal. Aceite não confirma reserva.",
     reply: "Conferir a resposta do cliente e registrar o retorno da equipe.",
+    negotiating: "Registrar o combinado com o cliente e agendar o próximo contato.",
     waiting: "Acompanhar o retorno da proposta enviada, sem presumir aceite.",
     ready: "Conferir a versão pronta e registrar o envio pelo canal escolhido.",
     review: "Conferir as evidências da etapa e as pendências antes de orientar cobrança ou reserva.",
@@ -12946,7 +12961,7 @@ function renderPipeline() {
   renderAvailabilityAlert();
 
   const allRows = [
-    { id: "commercial", title: "Comercial", stages: salesFunnelStages.map((stage) => ({id:"sales_"+stage.id,row:"commercial",title:stage.label,description:stage.action,salesState:stage.id,legacyStage:({lead:"lead_recebido",ready:"proposta_pronta",waiting:"proposta_enviada",preparation:"negociacao"})[stage.id]||null,statuses:[]})) },
+    { id: "commercial", title: "Comercial", stages: salesFunnelStages.map((stage) => ({id:"sales_"+stage.id,row:"commercial",title:stage.label,description:stage.action,salesState:stage.id,legacyStage:({lead:"lead_recebido",ready:"proposta_pronta",waiting:"proposta_enviada",negotiating:"negociacao"})[stage.id]||null,statuses:[]})) },
     { id: "operation", title: "Operação", stages: funnelStages.filter((stage) => stage.row === "operation") },
     { id: "archive", title: "Encerrados", stages: funnelStages.filter((stage) => stage.row === "archive") },
   ];
@@ -13736,6 +13751,7 @@ async function updateProposalStatus(proposalId, nextStatus, signalInfo = null, o
         "etapa",
         "Etapa alterada",
         `${getProposalStatusLabel(proposal.status)} → ${getProposalStatusLabel(nextStatus)}.`,
+        { toStatus: normalizedNext },
       ),
     );
   }
@@ -13796,7 +13812,28 @@ async function updateProposalStatus(proposalId, nextStatus, signalInfo = null, o
     });
   }
   renderHistory();
+  const from = options.pipelineOrigin;
+  const followMove = from && data.status === "negociacao" && from.stage === pipelineSelectedStage &&
+    from.filter === state.activePipelineFilter && from.term === fields.pipelineSearchInput?.value &&
+    from.mode === pipelineViewMode && from.workspace === state.workspaceMode;
+  if (followMove) {
+    const moved = getPipelineItems().find(item => item.kind === "proposal" && item.id === proposalId);
+    const destination = moved && getSalesFunnelStateForItem(moved)?.id;
+    if (destination) {
+      if (from.filter.startsWith("sales:") || ["proposta_enviada", "proposta_pronta"].includes(from.filter)) {
+        state.activePipelineFilter = "sales:" + destination;
+      }
+      pipelineSelectedStage = "sales_" + destination;
+    }
+  }
   renderPipeline();
+  if (followMove) {
+    const card = nodes.pipelineBoard?.querySelector(`[data-pipeline-card-id="${CSS.escape(proposalId)}"]`);
+    if (card?.getClientRects().length) {
+      card.focus({preventScroll:true});
+      card.scrollIntoView({block:"nearest",inline:"nearest"});
+    }
+  }
   if (state.activeProposalId === proposalId) {
     renderSignalPaymentInfo(data.snapshot?.pagamentoSinal || null, data.snapshot?.pagamentoRestante || null);
     renderOperationalChecklist(data);
@@ -13847,7 +13884,11 @@ async function movePipelineItem(kind, id, nextStatus) {
     await cancelPipelineItem(kind, id);
     return;
   }
-  await updateProposalStatus(id, nextStatus);
+  const pipelineOrigin = nextStatus === "negociacao" ? {
+    stage: pipelineSelectedStage, filter: state.activePipelineFilter, mode: pipelineViewMode,
+    term: fields.pipelineSearchInput?.value, workspace: state.workspaceMode,
+  } : null;
+  await updateProposalStatus(id, nextStatus, null, { pipelineOrigin });
 }
 
 async function initSupabase() {
@@ -15630,7 +15671,7 @@ function confirmClientSend({ channel, destination, title = "Proposta comercial",
     proposal ? `Proposta V${proposal.versao || 1} · revisão ${proposal.revision || 1}` : "",
     subject ? `Assunto: ${subject}` : "",
     proposalUrl ? `Link que será enviado: ${proposalUrl}` : "",
-    `Automação futura: ${automation.label} - ${automation.note}`,
+    `Revisão comercial: ${automation.label} - ${automation.note}`,
     "",
     "Obrigatórios:",
     requiredLine,
@@ -15834,7 +15875,10 @@ function warnUnreconciledProposalSend(result) {
 function proposalSendOutcome(data, error) {
   const accepted = !error && data?.ok === true && !["paused", "failed", "uncertain"].includes(data?.deliveryStatus);
   if (accepted) return {status: "accepted", title: "Envio aceito pelo canal", message: "A proposta foi aceita para envio. A entrega ao cliente ainda precisa de confirmação; acompanhe a conversa antes de reenviar."};
-  if (data?.deliveryStatus === "paused") return {status: "paused", title: "Proposta não enviada: canal pausado", message: "O envio automático não foi realizado. A proposta continua pronta. Você pode enviar por fora do sistema e, depois, registrar o envio manual desta versão."};
+  if (data?.ok === false && data?.attempted === false && data?.code === "invalid_whatsapp_destination") {
+    return {status:"invalid_destination", title:"WhatsApp não enviado", message:"Confira o número completo com o código do país. No Brasil, use +55, DDD e celular. Para o Chile, use +56 9 e oito dígitos. Revise o destinatário antes de enviar."};
+  }
+  if (data?.deliveryStatus === "paused") return {status: "paused", title: "Proposta não enviada: canal pausado", message: "O envio automático não foi realizado. Confira o histórico antes de usar outro canal e registrar o envio manual."};
   return {status: "uncertain", title: "Envio não confirmado", message: "Confira a conversa e o histórico antes de tentar novamente. A proposta não avança no funil sem um registro de envio aceito ou uma confirmação de envio manual."};
 }
 
@@ -15868,10 +15912,19 @@ async function reportProposalSendOutcome(proposal, channel, data, error, context
     <p>${escapeHtml(channel)} · ${escapeHtml(proposal.cliente_nome || "Proposta")} · versão ${escapeHtml(proposal.versao || "atual")}</p>
     <p>${escapeHtml(result.message)}</p>
     ${result.status === "paused" && canRegisterManualProposalSend(current || proposal) ? '<p>Use “Copiar link” para preparar o envio pelo seu canal. Depois use “Registrar envio fora do sistema”, sem repetir o envio automático.</p>' : ""}
-    <button type="submit" class="primary">Entendi, voltar ao orçamento</button></form>`;
-  dialog.addEventListener("close", () => dialog.remove(), {once: true});
+    <button type="submit" class="primary" value="acknowledge">${result.status === "invalid_destination" ? "Conferir WhatsApp" : "Entendi, voltar ao orçamento"}</button></form>`;
   document.body.append(dialog);
+  // Let the shared dialog restore its opener before following the correction.
   showStableSendDialog(dialog);
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    if (dialog.returnValue === "acknowledge" && result.status === "invalid_destination" && state.activeProposalId === proposal.id &&
+      context.client === state.supabase && context.user === state.session?.user?.id) {
+      if (typeof salesGuide !== "undefined") { salesGuide.focused = false; renderSalesGuide(); }
+      fields.clientPhone.focus({preventScroll:true});
+      fields.clientPhone.scrollIntoView({block:"center"});
+    }
+  }, {once: true});
   return result.status === "accepted";
 }
 
@@ -15879,6 +15932,17 @@ async function sendProposalWhatsAppViaZapi({ proposal, proposalUrl, message, tit
   const outcomeContext = {client: state.supabase, user: state.session?.user?.id};
   const approvalEnabled = await remoteProposalApprovalEnabled();
   if (approvalEnabled === null) return false;
+  const phone = fields.clientPhone.value.trim() || proposal?.cliente_whatsapp || proposal?.snapshot?.client?.phone || "";
+  const digits = phone.replace(/\D/g, "");
+  // Never guess a DDI. In particular a São Paulo mobile without +55 can
+  // otherwise be mistaken for a +1 destination.
+  if (!/^\+?[\d\s().-]+$/.test(phone) || !/^[1-9]\d{10,14}$/.test(digits) ||
+      (digits.length === 11 && !digits.startsWith("569") && !(digits.startsWith("1") && phone.startsWith("+"))) ||
+      (digits.startsWith("55") && digits.length !== 13)) {
+    return reportProposalSendOutcome(proposal, "WhatsApp", {
+      ok:false, attempted:false, code:"invalid_whatsapp_destination",
+    }, null, outcomeContext);
+  }
   if (approvalEnabled) return requestRemoteProposalApproval("whatsapp", { proposal, proposalUrl, message, title });
   if (proposalDispatchGuard() || hasPendingProposalWrite()) {
     showToast("Aguarde o envio ou a gravação atual terminar. Suas alterações continuam no editor.");
@@ -15894,12 +15958,6 @@ async function sendProposalWhatsAppViaZapi({ proposal, proposalUrl, message, tit
     return false;
   }
 
-  const phone = fields.clientPhone.value.trim() || proposal?.cliente_whatsapp || proposal?.snapshot?.client?.phone || "";
-  if (!phone.replace(/\D/g, "")) {
-    showToast("Preencha o Celular/WhatsApp do cliente antes de enviar.");
-    return false;
-  }
-
   const outboundMessage = appendBotWhatsAppNotice(message || buildProposalWhatsAppMessage(proposalUrl));
   const reviewedResponseAt = getOpportunityForItem({ opportunityId: proposal.oportunidade_id })?.ultima_resposta_cliente_em || null;
   {
@@ -15908,7 +15966,7 @@ async function sendProposalWhatsAppViaZapi({ proposal, proposalUrl, message, tit
       destination: phone,
       title,
       message: outboundMessage, proposalUrl, proposal,
-      action: "enviar agora pela Z-API e registrar no histórico",
+      action: "solicitar o envio pelo WhatsApp da Embaixada e registrar o resultado",
     });
     if (!confirmed) {
       showToast("Envio por WhatsApp cancelado.");
@@ -16280,7 +16338,6 @@ async function runServiceCockpitAction(action, button = null) {
 
 async function openWhatsApp() {
   if (!(await ensureProposalReadyForSending())) return;
-  const phone = fields.clientPhone.value.trim();
   const share = await ensureProposalForSharing({ forApproval: true });
   if (!share?.saved || !share?.url) return;
   await sendProposalWhatsAppViaZapi({
@@ -16502,9 +16559,9 @@ function buildProductsSpreadsheetHtml(products = state.prices, options = {}) {
           <table class="formula-table">
             <tr><th>Fórmula</th><th>Quando usar</th><th>Campos principais</th></tr>
             <tr><td>durationPerPerson<br><small>Por pessoa + duração</small></td><td>Coquetel, café ou pacote por convidado com 1h, 2h e extra.</td><td>Preço 1h, Preço 2h, 1/2h extra e Mínimo</td></tr>
-            <tr><td>serviceIncluded90PerPerson<br><small>1h30 taxa inclusa</small></td><td>Almoço Carioca ou produto com taxa já incluída no valor por pessoa.</td><td>Preço 1h, 1/2h extra e Mínimo</td></tr>
-            <tr><td>perPersonFixed<br><small>Por pessoa fixo</small></td><td>Valor por pessoa que não muda com a duração.</td><td>Preço 1h e Mínimo</td></tr>
-            <tr><td>fixedPlusPerPerson<br><small>Fixo + por pessoa</small></td><td>Workshop ou experiência com base fixa e adicional por pessoa acima do mínimo.</td><td>Preço fixo, Valor adicional e Mínimo</td></tr>
+            <tr><td>serviceIncluded90PerPerson<br><small>1h30 taxa inclusa</small></td><td>Almoço Carioca ou produto com taxa já incluída no valor por pessoa.</td><td>Valor de 1h30 em Preço 2h, 1/2h extra e Mínimo</td></tr>
+            <tr><td>perPersonFixed<br><small>Por pessoa fixo</small></td><td>Valor por pessoa que não muda com a duração.</td><td>Preço fixo e Mínimo</td></tr>
+            <tr><td>fixedPlusPerPerson<br><small>Fixo + por pessoa</small></td><td>Valor base mais adicional por pessoa faturada, respeitando o mínimo.</td><td>Preço fixo, Valor adicional e Mínimo</td></tr>
             <tr><td>fixedCoversMinimum<br><small>Fixo inclui mínimo</small></td><td>Valor fechado que cobre até o mínimo e cobra adicional acima disso.</td><td>Preço fixo, Valor adicional e Mínimo</td></tr>
             <tr><td>fixedTotal<br><small>Valor fixo total</small></td><td>DJ, decoração, audiovisual, taxa ou extra cobrado uma única vez.</td><td>Preço fixo</td></tr>
           </table>
