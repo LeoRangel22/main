@@ -12323,6 +12323,12 @@ function getOperationalAgendaCollections(items = getPipelineItems()) {
   };
 }
 
+function getOperationalAgendaStatusLabel(item) {
+  const commercialState = getSalesFunnelState(item);
+  if (commercialState?.id === "review") return "Situação a conferir";
+  return getProposalStatusLabel(item.status);
+}
+
 function renderAgendaItemCard(item, options = {}) {
   const isProposal = item.kind === "proposal";
   const actionButton = isProposal
@@ -12408,7 +12414,7 @@ function renderOperationsAgenda(items = getPipelineItems()) {
       render: (item) => {
         const progress = getOperationalHandoffProgress(getOperationalHandoffData(state.proposals.find(p => p.id === item.id)).tasks);
         return renderAgendaItemCard(item, {
-          kicker: getProposalStatusLabel(item.status),
+          kicker: getOperationalAgendaStatusLabel(item),
           value: item.total ? formatMoney(item.total) : getAgendaEventLabel(item),
           note:
             ["confirmado", "pagamento_final"].includes(getReportStatus(item))
