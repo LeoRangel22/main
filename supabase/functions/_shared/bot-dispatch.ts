@@ -6,7 +6,10 @@ const botUuid = (v: unknown) => typeof v === 'string' && /^[0-9a-f]{8}(-[0-9a-f]
 const botPurposes = ['event_proposal','event_approval_notice','event_monitor_alert','event_diagnostic'];
 // Match the Bot canonical form, but never silently rewrite an approved recipient.
 export function botDestinationIsCanonical(value: unknown) {
-  if(typeof value!=='string'||!/^\d{11,15}$/.test(value)||value.startsWith('0')||(value.length===11&&!value.startsWith('1')))return false;
+  if(typeof value!=='string'||!/^[1-9]\d{10,14}$/.test(value))return false;
+  // An 11-digit international mobile can be Chile (+56 9) or NANP (+1).
+  // Never prefix an unreviewed local number or change a signed destination.
+  if(value.length===11&&!value.startsWith('1')&&!value.startsWith('569'))return false;
   let normalized=value;
   if(value.startsWith('521')&&value.length===13)normalized='52'+value.slice(3);
   else if(value.startsWith('54')&&value.length>=11){

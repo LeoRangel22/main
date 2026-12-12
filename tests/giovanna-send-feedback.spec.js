@@ -55,3 +55,41 @@ for(const width of [390,1440])test(`unconfirmed email receipt preserves the prop
  const logs=await page.evaluate(()=>state.integrationLogs.filter(l=>l.channel==='email').map(l=>({status:l.status,detail:l.detail})));
  expect(logs).toEqual(result.logs);expect(reloadPosts).toBe(0);await expectNoBrowserErrors(errors);
 });
+
+for(const phone of ['(21) 90000-0000','(11) 90000-0000','+56 9 0000 000','+55 21 0000-0000']){
+ test('incomplete or ambiguous WhatsApp goes back to the field without a send or claim '+phone,async({page})=>{
+  await open(page);
+  await page.evaluate(phone=>{
+   fields.clientPhone.value=phone;
+   window.calls=0;
+   state.supabase.functions.invoke=async()=>{window.calls++;return {data:{ok:true}}};
+   window.attempt=sendProposalWhatsAppViaZapi({proposal:window.fixtureProposal,proposalUrl:'https://example.test/proposta',message:'Mensagem de teste'});
+  },phone);
+  const result=page.locator('.proposal-send-result');
+  await expect(result).toContainText('WhatsApp não enviado');
+  await expect(result).toContainText('+55');
+  await result.getByRole('button',{name:'Conferir WhatsApp'}).click();
+  await expect(page.locator('#clientPhone')).toBeFocused();
+  await expect(page.locator('#clientPhone')).toHaveValue(phone);
+  expect(await page.evaluate(async()=>[await window.attempt,window.calls,getActiveProposal().sent_at])).toEqual([false,0,null]);
+ });
+}
+for(const phone of ['+56 9 0000 0000','+1 202 555 0123','+55 21 90000-0000']){
+ test('international number is reviewed exactly once and never rewritten '+phone,async({page})=>{
+  await open(page);
+  await page.evaluate(phone=>{
+   fields.clientPhone.value=phone;window.calls=[];
+   state.supabase.functions.invoke=async(name,{body})=>{
+    window.calls.push([name,body.phone]);
+    return {data:{ok:false,deliveryStatus:'paused'}};
+   };
+   window.attempt=sendProposalWhatsAppViaZapi({proposal:window.fixtureProposal,proposalUrl:'https://example.test/proposta',message:'Mensagem de teste'});
+  },phone);
+  const confirm=page.locator('.send-confirm-dialog');
+  await expect(confirm.locator('.send-client-address')).toContainText(phone);
+  expect(await page.evaluate(()=>window.calls.length)).toBe(0);
+  await confirm.locator('input[type=checkbox]').check();await confirm.getByRole('button',{name:'Confirmar envio'}).click();
+  await expect(page.locator('.proposal-send-result')).toContainText('canal pausado');
+  expect(await page.evaluate(async()=>[await window.attempt,window.calls,getActiveProposal().sent_at])).toEqual([false,[['send-proposal-whatsapp',phone]],null]);
+ });
+}

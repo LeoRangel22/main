@@ -277,3 +277,15 @@ for(const http of [400,500])test('email: HTTP '+http+' error content stays out o
  assert.equal(r.body.deliveryStatus,http===400?'failed':'uncertain');assert.equal(r.calls.fetch,1);
  assert.equal(r.calls.finish[0].send_status,r.body.deliveryStatus);assert.equal(r.body.sendId,r.calls.finish[0].send_id);
 });
+
+test('whatsapp: Chilean mobile retains the reviewed digits through the claim and the Bot',async()=>{
+ const r=await run('whatsapp',{payload:{phone:'+56 9 0000 0000'}});
+ assert.equal(r.status,200);assert.equal(r.calls.fetch,1);
+ assert.equal(r.calls.begin[0].send_destination,'56900000000');
+ assert.equal(r.calls.providerPayload.destination,'56900000000');
+});
+test('whatsapp: ambiguous local destination never reaches a claim or provider',async()=>{
+ const r=await run('whatsapp',{payload:{phone:'(21) 90000-0000'}});
+ assert.equal(r.status,400);assert.equal(r.body.code,'invalid_whatsapp_destination');
+ assert.equal(r.body.attempted,false);assert.equal(r.calls.begin.length,0);assert.equal(r.calls.fetch,0);
+});

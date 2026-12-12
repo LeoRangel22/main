@@ -563,7 +563,7 @@ test.describe("Dashboard interno em modo QA", () => {
     expect(result.draft.snapshot.eventOutcome.outcome).toBe("remarcado");
     expect(result.draft.is_current).toBe(false);
     expect(result.original.data_evento).not.toBe(futureDate);
-    await expect(page.locator(`.pipeline-stage-negociacao [data-pipeline-card-id="${result.draft.id}"]`)).toBeVisible();
+    await expect(page.locator(`.pipeline-stage-sales_preparation [data-pipeline-card-id="${result.draft.id}"]`)).toBeVisible();
     await expectNoBrowserErrors(errors);
   });
 

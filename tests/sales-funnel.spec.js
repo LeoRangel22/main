@@ -40,3 +40,28 @@ test('overview is usable on mobile and clears customer data after logout',async(
  await page.locator('#salesFunnelOverview > details > summary').click(); await page.locator('[data-sales-funnel="validation"]').click();await expect(page.locator('#pipelineBoard .pipeline-card')).toHaveCount(1);await expect(page.locator('#pipelineBoard .pipeline-card')).toContainText('Comprovante pendente');
  await page.evaluate(()=>{state.session=null;renderPipeline();});await expect(page.locator('#salesFunnelOverview')).toBeHidden();await expect(page.locator('#salesFunnelOverview')).toHaveText('');
 });
+
+for(const width of [390,1440])test('moving a sent proposal to negotiation follows the card, updates counts and preserves the original send at '+width,async({page})=>{
+ await page.setViewportSize({width,height:900});await setup(page);
+ const id='[data-pipeline-card-id="waiting"]', metric=page.locator('#metricStageNegociacao');
+ const original=Number(await metric.textContent());
+ const before=await page.evaluate(()=>{const p=state.proposals.find(r=>r.id==='waiting');return {sent:p.sent_at,price:p.total};});
+ await page.locator('#pipelineFilterSelect').selectOption('proposta_enviada');
+ await page.locator('#pipelineStageSelect').selectOption('sales_waiting');
+ const control=page.locator(id+' .pipeline-card-stage-switch .pipeline-status-control');
+ await control.locator('summary').click();
+ await control.locator('select').selectOption('negociacao');
+ const card=page.locator('[data-view-stage="sales_negotiating"] '+id);
+ await expect(card).toBeVisible();
+ await expect(card.locator('[data-sales-state="negotiating"]')).toHaveText('Em negociação');
+ await expect(page.locator('#pipelineStageSelect')).toHaveValue('sales_negotiating');
+ await expect(page.locator('#metricStageSemResposta')).toHaveText('0');
+ await expect(metric).toHaveText(String(original+1));
+ await expect(page.locator('[data-sales-funnel="negotiating"] strong')).toHaveText('1');
+ await page.evaluate(()=>{state.proposals=structuredClone(state.proposals);jumpToPipelineStage('negociacao');});
+ await expect(card).toBeVisible();await expect(page.locator('#pipelineBoard '+id)).toHaveCount(1);
+ await expect(page.locator('[data-view-stage="sales_waiting"] '+id)).toHaveCount(0);
+ const after=await page.evaluate(()=>{const p=state.proposals.find(r=>r.id==='waiting');return {sent:p.sent_at,price:p.total,status:p.status,reply:p.cliente_resposta,deposit:p.snapshot.pagamentoSinal};});
+ expect(after).toEqual({...before,status:'negociacao',reply:null,deposit:null});
+ await expectNoHorizontalOverflow(page);
+});

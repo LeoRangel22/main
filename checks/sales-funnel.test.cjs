@@ -74,3 +74,30 @@ test('one opportunity is counted once, preferring its working proposal to its le
  const before=JSON.stringify(rows),result=ctx.getSalesFunnelItems(rows);assert.equal(result.length,1);assert.equal(result[0].id,'p');assert.equal(JSON.stringify(rows),before);
  assert.equal(ctx.getSalesFunnelItems([{...lead,opportunityId:''},{...p,opportunityId:''}]).length,2);
 });
+
+test('an explicit move after sending survives a refresh without inventing a reply or a deposit',()=>{
+ const sentAt='2026-10-22T12:00:00Z',at='2026-10-23T10:00:00Z';
+ for(const entry of [{type:'etapa',at,detail:'Proposta sem resposta → Em negociação.'},{type:'etapa',at,toStatus:'negociacao'}]) {
+  const p=proposal({sentAt,snapshot:{_dashboard_summary:true,commercialHistory:[{type:'comentario'},entry,{type:'envio'}]}});
+  const before=JSON.stringify(p);
+  assert.equal(stage(p),'negotiating');
+  assert.equal(stage({...p,clientResponse:'alteracao'}),'changes');
+  assert.equal(stage({...p,clientResponse:'confirmar'}),'approved');
+  assert.equal(stage({...p,isDraft:true}),'preparation');
+  assert.equal(stage({...p,status:'proposta_enviada'}),'waiting');
+  assert.equal(stage({...p,sentAt:'2026-10-23T11:00:00Z'}),'waiting');
+  assert.equal(stage(p,{waiting:'team',message:{occurred_at:'2026-10-23T11:00:00Z'}}),'reply');
+  assert.equal(stage({...p,snapshot:{...p.snapshot,pagamentoSinal:{validacaoPendente:true}}}),'validation');
+  assert.equal(JSON.stringify(p),before);
+  const ready={...p,publicationStatus:'ready',sentAt:null};
+  assert.equal(stage(ready),'negotiating');
+  assert.match(ctx.getSalesFunnelState(ready).evidence,/não tem envio/);
+ }
+});
+test('earlier negotiations and mismatched transition records never reclassify the current send',()=>{
+ const sentAt='2026-10-22T12:00:00Z',at='2026-10-23T10:00:00Z';
+ const move={type:'etapa',at,toStatus:'negociacao'};
+ for(const commercialHistory of [[{type:'envio'},move],[{...move,toStatus:'proposta_enviada'},move],[{...move,at:'invalid'}],{},null]) {
+  assert.equal(stage(proposal({sentAt,snapshot:{commercialHistory}})),'waiting');
+ }
+});
