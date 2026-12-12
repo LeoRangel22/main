@@ -1,8 +1,9 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync(`${__dirname}/../app.js`,'utf8');
-const ctx=vm.createContext({});
+const ctx=vm.createContext({getProposalStatusLabel:status=>status==='confirmado'?'SINAL RECEBIDO':String(status)});
 vm.runInContext(source.slice(source.indexOf('function getSalesFunnelState('),source.indexOf('function getSalesFunnelStateForItem(')),ctx);
 vm.runInContext(source.slice(source.indexOf('function getSalesFunnelItems('),source.indexOf('function renderSalesFunnelOverview(')),ctx);
+vm.runInContext(source.slice(source.indexOf('function getOperationalAgendaStatusLabel('),source.indexOf('\\nfunction renderAgendaItemCard')),ctx);
 const now=Date.parse('2026-10-23T12:00:00Z');
 const proposal=changes=>({id:'p',kind:'proposal',status:'negociacao',snapshot:{},...changes});
 const stage=(p,wait)=>ctx.getSalesFunnelState(p,wait,now)?.id;
@@ -100,4 +101,11 @@ test('earlier negotiations and mismatched transition records never reclassify th
  for(const commercialHistory of [[{type:'envio'},move],[{...move,toStatus:'proposta_enviada'},move],[{...move,at:'invalid'}],{},null]) {
   assert.equal(stage(proposal({sentAt,snapshot:{commercialHistory}})),'waiting');
  }
+});
+
+test('operational agenda does not label an unvalidated confirmed stage as signal received',()=>{
+ const unvalidated={kind:'proposal',status:'confirmado',snapshot:{},paymentPaidTotal:0};
+ assert.equal(ctx.getOperationalAgendaStatusLabel(unvalidated),'Situação a conferir');
+ const validated={...unvalidated,paymentPaidTotal:100,snapshot:{pagamentoSinal:{valor:100}}};
+ assert.equal(ctx.getOperationalAgendaStatusLabel(validated),'SINAL RECEBIDO');
 });
