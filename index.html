@@ -330,7 +330,7 @@
                   <ol>
                     <li>Abrir proposta carrega os dados do lead na área de edição.</li>
                     <li>Valores e itens podem ser ajustados antes de enviar.</li>
-                    <li>Enviar WhatsApp salva a proposta, envia pela Z-API e registra tudo no histórico.</li>
+                    <li>Em Enviar por WhatsApp, confira a mensagem e o destinatário. Acompanhe o resultado no histórico.</li>
                     <li>O PDF continua disponível quando for melhor anexar arquivo.</li>
                   </ol>
                 </section>
@@ -351,7 +351,7 @@
                 <p><strong>Posso marcar Sinal recebido sem pagamento?</strong> Não. Esta etapa significa venda concluída com sinal pago.</p>
                 <p><strong>Como cancelo um lead?</strong> Clique em Cancelar no card e escolha um motivo.</p>
                 <p><strong>Onde altero preços?</strong> Em Valores e produtos, no topo da tela.</p>
-                <p><strong>Como envio por WhatsApp?</strong> Use Enviar WhatsApp. O sistema salva a proposta, envia pela Z-API e registra no histórico comercial.</p>
+                <p><strong>Como envio por WhatsApp?</strong> Inclua o código do país, revise a proposta e confirme o envio. Se o canal estiver pausado, confira o histórico antes de enviar por fora.</p>
                 <p><strong>Quando usar Aguardando pagamento restante?</strong> Quando o sinal já foi recebido e falta cobrar o saldo, idealmente até 5 dias antes.</p>
               </div>
             </details>
@@ -421,7 +421,8 @@
                 </label>
                 <label>
                   Celular/WhatsApp
-                  <input id="clientPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+55 21 99999-9999" />
+                  <input id="clientPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+55 21 99999-9999" aria-describedby="clientPhoneHint" />
+                  <small id="clientPhoneHint">Inclua o código do país. Para o Brasil, use +55 e o DDD.</small>
                 </label>
                 <label>
                   Tipo de evento
@@ -797,7 +798,7 @@
                   <span>Respostas rápidas</span>
                   <strong>Mensagens prontas para vender e acompanhar</strong>
                 </div>
-                <small>Copie, abra o e-mail ou envie WhatsApp direto pela Z-API.</small>
+                <small>Copie a mensagem ou revise o envio por e-mail ou WhatsApp.</small>
               </div>
               <div class="quick-replies-list" id="quickReplies">
                 <p>Abra um lead ou uma proposta para liberar os textos prontos.</p>
@@ -842,7 +843,7 @@
     <script defer src="./commercial-rules.js?v=20261015-approval-closure&amp;h=150129d0b21d229b"></script>
     <script defer src="./commercial-dashboard.js?v=20261007-commercial-v1&amp;h=60c41a938cb3af13"></script>
     <script defer src="./remote-approval-ui.js?v=20261018-synergy&amp;h=716c3d2da0414ea1"></script>
-    <script defer src="./app.js?v=20261018-synergy&amp;h=e1dea8b846d94d7a"></script>
+    <script defer src="./app.js?v=20261018-synergy&amp;h=fb9d046f16a8d0f6"></script>
     <script defer src="./event-readiness.js?v=20261018-synergy&amp;h=b5319f058714940d"></script>
     <script defer src="./event-operations.js?v=20261018-synergy&amp;h=70f5f72500b0f48e"></script>
     <script defer src="./event-workspace.js?v=20261018-workspace&amp;h=06b2821cab156598"></script>
