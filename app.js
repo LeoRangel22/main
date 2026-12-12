@@ -733,6 +733,8 @@ const state = {
   lastProposalSaveError: "",
   lastProposalShareError: "",
   sharedSettings: {},
+  eventRateCards: {},
+  appliedRateYear: null,
   sharedSaveTimers: {},
   sharedSaving: {},
   sharedQueued: {},
@@ -1191,9 +1193,84 @@ function renderSharedSettingStatus() {
     : "Modelos deste navegador. Publique a versão aprovada para compartilhar com a equipe.";
 }
 
+// Only a new quote follows the event year. A saved proposal owns its rates,
+// including during a revision or a date change. Never put them in the base cache.
+function eventRateCardUnavailable() {
+  return !state.activeProposalId && !state.supabase?.__qa &&
+    fields.eventDate?.value?.startsWith("2027-") && state.appliedRateYear !== 2027;
+}
+
+function syncEventRateCard() {
+  if (!fields.eventDate || !fields.generalTerms) return;
+  const date = fields.eventDate.value;
+  const hint = document.querySelector("#eventRateHint");
+  const year = Number(date.slice(0, 4));
+  const card = state.eventRateCards?.[year];
+  if (state.activeProposalId) {
+    if (hint) hint.textContent = "Preços preservados da proposta salva.";
+    return;
+  }
+  const nextYear = card ? year : null;
+  if ((state.appliedRateYear || null) !== nextYear) {
+    const catalog = card ? card.catalog : state.sharedSettings.catalog?.value;
+    const rules = card ? card.privatization : state.sharedSettings.privatization?.value;
+    if (catalog?.length && rules?.length) {
+      const extras = state.prices.filter(item => item.quoteOnly);
+      state.prices = [...catalog.map(normalizeCatalogItem), ...extras];
+      state.privatizationRules = structuredClone(rules);
+      // Preserve all other edits, including customized terms.
+      const from = state.appliedRateYear || 2026;
+      fields.generalTerms.value = fields.generalTerms.value.replace(/VALIDADE[^\r\n]*?31\/12\/\d{4}/i,
+        line => line.replace("31/12/" + from, "31/12/" + (nextYear || 2026)));
+      state.appliedRateYear = nextYear;
+      clearTariffApplication();
+      state.sendReviewApprovedSignature = "";
+      state.sendReviewApproval = null;
+    }
+  }
+  if (hint) hint.textContent = eventRateCardUnavailable()
+    ? "Tabela de 2027 indisponível. Recarregue antes de salvar."
+    : state.appliedRateYear ? "Tarifário " + state.appliedRateYear + " aplicado."
+    : year === 2026 ? "Tarifário 2026 aplicado." : "Escolha a data combinada com o cliente.";
+}
+
+function renderAnnualRates() {
+  const panel = document.querySelector("#annualRatePanel");
+  if (!panel) return;
+  const card = state.session && state.eventRateCards?.[2027];
+  panel.hidden = !card;
+  const body = panel.querySelector("[data-rate-list]");
+  body.replaceChildren();
+  if (!card) return;
+  const rows = [];
+  for (const item of card.catalog) {
+    const amounts = [["1h",item.preco1h],[item.formula === "serviceIncluded90PerPerson" ? "1h30" : "2h",item.preco2h],
+      ["+30 min",item.precoMeiaHoraExtra],[item.formula === "fixedCoversMinimum" ? "Grupo" : "Por pessoa",item.precoFixo],
+      ["Adicional",item.valorAdicional]];
+    rows.push([item.nome, amounts.filter(([,value]) => Number(value)>0).map(([label,value]) => label+" "+formatMoney(value)).join(" · ")]);
+  }
+  for (const rule of card.privatization) {
+    rows.push([rule.label+" · "+rule.peakStart+"–"+rule.peakEnd,
+      "Parcial "+formatMoney(rule.partial)+" · Total "+formatMoney(rule.total)+" · Fora do pico "+formatMoney(rule.offPeak)]);
+  }
+  for (const [label, text] of rows) {
+    const row = document.createElement("p");
+    const name = document.createElement("strong");
+    name.textContent = label;
+    row.append(name, document.createElement("br"), text);
+    body.append(row);
+  }
+}
+
 async function loadSharedSettings() {
   if (!state.supabase || !state.session || state.supabase.__qa) return;
-  const { data, error } = await state.supabase.from("commercial_settings").select("*");
+  const user = state.session.user?.id;
+  const client = state.supabase;
+  const [{ data, error }, annual] = await Promise.all([
+    client.from("commercial_settings").select("*"),
+    client.from("event_rate_cards").select("event_year,catalog,privatization"),
+  ]);
+  if (!state.session || state.session.user?.id !== user || state.supabase !== client) return;
   if (error) {
     console.warn("Não foi possível carregar configurações compartilhadas.", error);
     renderSharedSettingStatus();
@@ -1203,17 +1280,24 @@ async function loadSharedSettings() {
     !state.activeProposalId && !state.activeQuoteRequestId && !hasUnsavedEditorChanges();
   state.sharedSettings = Object.fromEntries((data || []).map((row) => [row.config_key, row]));
   const editingEvent = Boolean(state.activeProposalId || state.activeQuoteRequestId);
-  if (!editingEvent && Array.isArray(state.sharedSettings.catalog?.value)) {
+  if (!annual.error && Array.isArray(annual.data)) {
+    state.eventRateCards = Object.fromEntries(annual.data
+      .filter(row => Array.isArray(row.catalog) && row.catalog.length && Array.isArray(row.privatization) && row.privatization.length === 7)
+      .map(row => [row.event_year, row]));
+  }
+  renderAnnualRates();
+  if (!editingEvent && !state.appliedRateYear && Array.isArray(state.sharedSettings.catalog?.value)) {
     state.prices = state.sharedSettings.catalog.value.map(normalizeCatalogItem);
     savePrices({ localOnly: true });
   }
-  if (!editingEvent && Array.isArray(state.sharedSettings.privatization?.value)) {
+  if (!editingEvent && !state.appliedRateYear && Array.isArray(state.sharedSettings.privatization?.value)) {
     state.privatizationRules = state.sharedSettings.privatization.value;
     savePrivatizationRules({ localOnly: true });
   }
   if (Array.isArray(state.sharedSettings.communication?.value)) {
     localStorage.setItem(COMMUNICATION_TEMPLATES_KEY, JSON.stringify(state.sharedSettings.communication.value));
   }
+  syncEventRateCard();
   renderSharedSettingStatus();
   renderAll();
   if (refreshCleanManualEditor) {
@@ -13146,6 +13230,7 @@ async function applyQuoteRequest(requestId, sourceLabel = "") {
   state.quoteGuideDismissed = true;
   state.smartDraftApproval = null;
   resetProposalDraftState();
+  state.appliedRateYear = null;
   fields.generalTerms.value = loadGeneralTerms();
   if (Array.isArray(state.sharedSettings.catalog?.value)) state.prices = state.sharedSettings.catalog.value.map(normalizeCatalogItem);
   if (Array.isArray(state.sharedSettings.privatization?.value)) state.privatizationRules = state.sharedSettings.privatization.value;
@@ -13154,6 +13239,7 @@ async function applyQuoteRequest(requestId, sourceLabel = "") {
   fields.clientPhone.value = request.cliente_whatsapp || "";
   fields.eventType.value = request.tipo_evento || "";
   fields.eventDate.value = request.data_evento || "";
+  syncEventRateCard();
   fields.eventTime.value = request.horario_evento ? String(request.horario_evento).slice(0, 5) : "";
   syncDateTimeFromFields();
   fields.guestCount.value = request.convidados || 30;
@@ -13929,6 +14015,11 @@ async function initSupabase() {
     state.supabase.auth.onAuthStateChange((event, session) => {
       if (state.session?.user?.id !== session?.user?.id) { resetCommercialDashboard(); clearTariffApplication(); state.proposalSendFeedback = null; }
       state.session = session;
+      if (!session) {
+        state.eventRateCards = {};
+        state.appliedRateYear = null;
+        renderAnnualRates();
+      }
       if (session?.user?.email && !isTeamEmail(session.user.email)) {
         state.supabase.auth.signOut();
         showToast("E-mail sem acesso ao app da equipe.");
@@ -14353,6 +14444,11 @@ async function saveCurrentProposal(status, signalInfo = null, options = {}) {
   const activeProposal = state.editorProposalBase?.id === state.activeProposalId
     ? state.editorProposalBase
     : state.proposals.find((item) => item.id === state.activeProposalId);
+  if (eventRateCardUnavailable()) {
+    state.lastProposalSaveError = "Recarregue o tarifário de 2027 antes de salvar a proposta.";
+    showToast(state.lastProposalSaveError);
+    return null;
+  }
   // Internal saves on existing agreements do not apply new commercial terms.
   if (!options.asDraft && (!isContractedProposal(activeProposal) || options.forSharing) && !ensureTariffApplicationConfirmed()) return null;
   // Freeze nested prices, options and selected items before the first write.
@@ -14788,6 +14884,7 @@ function applyProposalSnapshot(snapshot) {
   }
   fields.eventReason.value = snapshot.event?.reason || "";
   fields.notes.value = snapshot.event?.notes || "";
+  state.appliedRateYear = null;
   fields.generalTerms.value = snapshot.generalTerms || loadGeneralTerms();
   state.smartDraftSuggestion = null;
   state.smartDraftApproval = snapshot.smartDraft || null;
@@ -14801,7 +14898,6 @@ function applyProposalSnapshot(snapshot) {
 
   if (Array.isArray(snapshot.prices)) {
     state.prices = snapshot.prices.map(normalizeCatalogItem);
-    savePrices({ localOnly: true });
   }
   if (Array.isArray(snapshot.selectedItems) && snapshot.selectedItems.length) {
     snapshot.selectedItems.forEach((item) => {
@@ -14817,10 +14913,10 @@ function applyProposalSnapshot(snapshot) {
 
   if (Array.isArray(snapshot.privatizationRules)) {
     state.privatizationRules = snapshot.privatizationRules;
-    savePrivatizationRules({ localOnly: true });
     renderPrivatizationRulesTable();
   }
 
+  syncEventRateCard();
   restoreTariffApplication(snapshot);
   saveSelectedIds();
   saveGeneralTerms();
@@ -15193,7 +15289,9 @@ function startNewProposal(options = {}) {
   fields.clientEmail.value = "";
   fields.clientPhone.value = "";
   fields.eventType.value = "";
+  state.appliedRateYear = null;
   fields.eventDate.value = "";
+  syncEventRateCard();
   fields.eventTime.value = isRealizedMode ? "12:00" : "18:00";
   syncDateTimeFromFields();
   fields.guestCount.value = "30";
@@ -16977,6 +17075,7 @@ function bindEvents() {
       } else if (event?.target === fields.eventDate || event?.target === fields.eventTime) {
         syncDateTimeFromFields();
       }
+      if (event?.target === fields.eventDateTime || event?.target === fields.eventDate) syncEventRateCard();
       getTariffApplication();
       renderPriceList();
       renderAvailabilityAlert();
