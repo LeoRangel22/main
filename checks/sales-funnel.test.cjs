@@ -3,7 +3,7 @@ const source=fs.readFileSync(`${__dirname}/../app.js`,'utf8');
 const ctx=vm.createContext({getProposalStatusLabel:status=>status==='confirmado'?'SINAL RECEBIDO':String(status)});
 vm.runInContext(source.slice(source.indexOf('function getSalesFunnelState('),source.indexOf('function getSalesFunnelStateForItem(')),ctx);
 vm.runInContext(source.slice(source.indexOf('function getSalesFunnelItems('),source.indexOf('function renderSalesFunnelOverview(')),ctx);
-vm.runInContext(source.slice(source.indexOf('function getOperationalAgendaStatusLabel('),source.indexOf('\\nfunction renderAgendaItemCard')),ctx);
+vm.runInContext(source.slice(source.indexOf('function getOperationalAgendaStatusLabel('),source.indexOf('\nfunction renderAgendaItemCard')),ctx);
 const now=Date.parse('2026-10-23T12:00:00Z');
 const proposal=changes=>({id:'p',kind:'proposal',status:'negociacao',snapshot:{},...changes});
 const stage=(p,wait)=>ctx.getSalesFunnelState(p,wait,now)?.id;
