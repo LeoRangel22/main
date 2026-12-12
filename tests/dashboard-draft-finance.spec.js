@@ -97,12 +97,18 @@ test('catalogue response does not mark typing during loading as saved', async ({
   await start(page);
   await page.evaluate(()=>{
     state.supabase.__qa=false;
-    state.supabase.from=()=>({select:async()=>{await new Promise(resolve=>window.finishSettings=resolve);return {data:[],error:null};}});
+    window.finishSettings={};
+    state.supabase.from=table=>({select:async()=>{
+      await new Promise(resolve=>window.finishSettings[table]=resolve);
+      return {data:[],error:null};
+    }});
     window.pendingSettings=loadSharedSettings();
   });
   await page.locator('#notes').fill('Texto durante carregamento');
   const result=await page.evaluate(async()=>{
-    window.finishSettings();await window.pendingSettings;
+    window.finishSettings.event_rate_cards();
+    window.finishSettings.commercial_settings();
+    await window.pendingSettings;
     return {dirty:hasUnsavedEditorChanges(),protected:shouldProtectEditorExit()};
   });
   expect(result).toEqual({dirty:true,protected:true});
