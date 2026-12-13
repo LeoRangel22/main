@@ -2296,14 +2296,20 @@ function clearAllStepValidity() {
   Object.keys(steps).forEach((stepName) => setStepValidity(stepName, true));
 }
 
+let stepNavigation = 0;
 function scrollToStep(stepName, force = false, focusTarget = null) {
   const step = stepName === "review" ? document.querySelector("#finalReviewCard") : steps[stepName];
   if (!step) return;
   updateProgress(stepName);
   const optional = step.closest("details");
   if (optional) optional.open = true;
+  const navigation=++stepNavigation;
   if (!force && !mobileFormQuery.matches) return;
+  const origin=document.activeElement;
   window.requestAnimationFrame(() => {
+    // Respect a newer navigation or input already focused while waiting to paint.
+    if (navigation!==stepNavigation || (document.activeElement!==origin &&
+        document.activeElement?.matches("input,textarea,select,[contenteditable=true]"))) return;
     const target = focusTarget || step.querySelector("h2") || step;
     if (!target.matches("input,select,textarea,button,a[href],[tabindex]")) target.setAttribute("tabindex", "-1");
     target.focus({ preventScroll: true });
