@@ -9812,7 +9812,7 @@ function getPeriodRanges(referenceDate = new Date()) {
 function renderPeriodMetrics(items) {
   if (!nodes.periodMetrics) return;
   const soldEvents = items
-    .filter((item) => item.kind === "proposal" && operationStatuses.has(normalizeProposalStatus(item.status)))
+    .filter(isSoldReportItem)
     .map((item) => ({ ...item, eventDate: parseLocalIsoDate(item.date) }))
     .filter((item) => item.eventDate);
   const realizedEvents = soldEvents.filter((item) => normalizeProposalStatus(item.status) === "pos_venda");
@@ -15929,6 +15929,9 @@ function isOwnProposalSendRevision(before, after) {
   const comparable = row => {
     const copy = structuredClone(row);
     for (const key of ["revision", "updated_at", "publication_status", "sent_at", "status"]) delete copy[key];
+    // Dashboard evidence is derived metadata, not proposal content. The send
+    // RPC can return the plain row without these fields.
+    for (const key of ["signal_audited", "manager_exception", "views_24h", "channel_recorded", "dashboardEvidencePending"]) delete copy[key];
     // The stage trigger assigns a follow-up only when ready becomes sent.
     if (before.status === "proposta_pronta") {
       delete copy.proxima_acao; delete copy.proxima_acao_em;
@@ -15973,7 +15976,10 @@ async function reconcileProposalEditorAfterSend(context) {
   // Do not reapply the snapshot or mark the editor clean: typing during the send
   // remains local and dirty, while the next save uses the acknowledged revision.
   state.editorProposalBase = structuredClone(result.data);
-  upsertProposalState(result.data);
+  const reconciled = { ...result.data, dashboardEvidencePending: true };
+  upsertProposalState(reconciled);
+  invalidateCommercialDashboard();
+  try { await refreshCommercialDashboard({ force: true, source: "refresh" }); } catch (_) { /* pending marker remains visible */ }
   renderLoadedEditorBar();
   return "reconciled";
 }
