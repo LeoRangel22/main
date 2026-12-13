@@ -21,5 +21,13 @@
     }
     return { record, snapshot };
   }
-  return Object.freeze({ createMonitor });
+  const timings = [];
+  function measure(name, start, size, viewport, end) {
+    if (!['opening','search','return'].includes(name) || ![start,size,viewport,end].every(Number.isFinite)) return;
+    if (name === 'opening' && timings.some(t => t.name === name)) return;
+    timings.push({name, durationMs: Math.max(0, Math.round(end-start)), size,
+      device: viewport < 600 ? 'mobile' : viewport < 1200 ? 'compact' : 'desktop'});
+    if (timings.length > 100) timings.splice(1,1);
+  }
+  return Object.freeze({ createMonitor, measure, samples: () => timings.map(t => ({...t})) });
 });
