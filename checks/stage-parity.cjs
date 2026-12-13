@@ -41,6 +41,7 @@ module.exports=async function(c,fixtureOwner,sql){
   await c.query("insert into event_private.sale_exceptions(proposal_id,revision,approved_by,reason) values($1,$2,$3,'fixture exception')",[proposal.id,proposal.revision,owner.id]);
   const afterException=await manifestVersion();assert.notEqual(afterException,afterView,'manager exceptions invalidate dashboard row cache');
   await c.query(sql('supabase/rollback/20261213030000_commercial_stage.sql'));
+  await c.query('select public.get_event_dashboard_manifest()');
   await c.query(sql('supabase/migrations/20261213030000_commercial_stage.sql'));
   await c.query("select set_config('request.jwt.claims','{}',true)");
   await assert.rejects(c.query('select * from public.event_commercial_stage'),/Acesso exclusivo/);
