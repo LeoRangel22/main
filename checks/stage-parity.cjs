@@ -28,8 +28,14 @@ module.exports=async function(c,fixtureOwner,sql){
   const claims=JSON.stringify({sub:owner.id,email:owner.email,role:'authenticated'});
   await c.query("select set_config('request.jwt.claims',$1,true)",[claims]);
   const id=(await c.query("insert into public.oportunidades(cliente_nome,status,data_evento) values('Stage fixture','proposta_enviada',current_date+20) returning id")).rows[0].id;
-  await c.query(`insert into public.propostas(oportunidade_id,cliente_nome,status,publication_status,data_evento,sent_at,snapshot)
-    values($1,'Stage fixture','proposta_enviada','sent',current_date+20,now(),'{"commercialHistory":[{"type":"email_envio"}]}')`,[id]);
+  const proposal=(await c.query(`insert into public.propostas(oportunidade_id,cliente_nome,status,publication_status,data_evento,sent_at,snapshot)
+    values($1,'Stage fixture','proposta_enviada','sent',current_date+20,now(),'{"commercialHistory":[{"type":"envio","detail":"Canal: Outro. Confirmado pela equipe."}]}') returning id,revision`,[id])).rows[0];
+  const manifestVersion=async()=>{const m=(await c.query('select public.get_event_dashboard_manifest() as data')).rows[0].data;return m.records.propostas.find(r=>r.id===proposal.id).version;};
+  const beforeView=await manifestVersion();
+  await c.query("insert into public.proposta_visualizacoes(proposta_id,public_token,user_agent) values($1,gen_random_uuid(),'fixture')",[proposal.id]);
+  const afterView=await manifestVersion();assert.notEqual(afterView,beforeView,'recent proposal views invalidate dashboard row cache');
+  await c.query("insert into event_private.sale_exceptions(proposal_id,revision,approved_by,reason) values($1,$2,$3,'fixture exception')",[proposal.id,proposal.revision,owner.id]);
+  const afterException=await manifestVersion();assert.notEqual(afterException,afterView,'manager exceptions invalidate dashboard row cache');
   await c.query('set local role authenticated');
   const view=await c.query('select stage from public.event_commercial_stage where opportunity_id=$1',[id]);
   assert.deepEqual(view.rows,[{stage:CommercialStage.of({sentAt,channelRecorded:true},null,now).stage}]);
