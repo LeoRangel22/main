@@ -10846,7 +10846,6 @@ function getFilteredPipelineItems(items = getPipelineItems()) {
 
 function getActivePipelineFilterLabel() {
   const activeFilter = state.activePipelineFilter || "all";
-  if (["reviewPortfolio","overduePlan","noPlan","validityRisk"].includes(activeFilter)) items=getSalesFunnelItems(items);
   if (activeFilter === "sales:negotiation") return "Negociação e retornos";
   if (activeFilter.startsWith("sales:")) return CommercialStage.labels[activeFilter.slice(6)] || salesFunnelStages.find(stage=>stage.id === activeFilter.slice(6))?.label || "";
   if (activeFilter === "all") return "";
