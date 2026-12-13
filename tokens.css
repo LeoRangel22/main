@@ -61,3 +61,11 @@ body[data-page="app"] .sales-command-grid .owner-metrics button:is(.metric-stage
  body.auth-connected[data-page="app"] .action-focus-card {padding:8px}
  body.auth-connected[data-page="app"] .action-focus-card .action-focus-title-row {gap:4px}
 }
+@media screen and (min-width:761px) {
+ #salesCommand {padding-block:6px}
+ #salesCommand .workspace-mode-switch {padding-bottom:5px;margin-bottom:6px}
+}
+@media screen and (max-width:360px) {
+ #salesCommand .action-center {padding-block:2px}
+ #salesCommand .workspace-mode-switch {margin-bottom:4px}
+}
