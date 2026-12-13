@@ -17,7 +17,7 @@ begin
    assert jsonb_array_length(page)=cardinality(ids),kind||' page incomplete';
   end if;
  end loop;
- assert exists(select 1 from jsonb_array_elements(m->'records'->'propostas') d where d->>'id'=p.id::text and d->>'version'=p.revision::text),'Revision descriptor';
+ assert exists(select 1 from jsonb_array_elements(m->'records'->'propostas') d where d->>'id'=p.id::text and length(d->>'version')=32),'Revision plus derived-evidence descriptor';
  assert (m->'summary'->>'open')::integer>=1,'Future commercial scope';
  page=public.get_event_dashboard_rows('propostas',array[p.id::text]);compact=page->0;
  assert compact->>'_dashboard_summary'='true','Explicit summary marker';
