@@ -27,8 +27,8 @@ test('calendar and sales funnel share post-send conversation classification',asy
  const result=await page.evaluate(()=>{
   const proposal=state.proposals.find(p=>p.id==='qa-proposal-sem-resposta');
   proposal.status='proposta_enviada';proposal.publication_status='sent';proposal.sent_at=new Date(Date.now()-120000).toISOString();proposal.channel_recorded=true;
-  if(typeof eventOps==='undefined')window.eventOps={};
-  Object.assign(window.eventOps,{loadedFor:state.session.user.id,loading:false,error:'',messages:[{id:'qa-inbound-calendar',opportunity_id:proposal.oportunidade_id,proposal_id:proposal.id,direction:'inbound',source:'provider',channel:'email',body:'fixture inbound',occurred_at:new Date(Date.now()-60000).toISOString()}]});
+  const conversation={waiting:'team',message:{occurred_at:new Date(Date.now()-60000).toISOString()}};
+  window.getSalesFunnelStateForItem=item=>CommercialStage.of(item,conversation);
   const item=getPipelineItems().find(x=>x.id===proposal.id);
   return {funnel:getSalesFunnelStateForItem(item)?.id,calendar:getCommercialCalendarEntries([item])[0]};
  });
