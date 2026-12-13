@@ -175,7 +175,7 @@ async function eventOpsRpc(name, body) {
     return m;
   }
   if(name==="mark_event_messages_read"){eventOps.messages.forEach((m)=>{if(body.message_ids.includes(m.id))m.read_at=at;});return;}
-  if(name==="save_event_commercial_policy"){eventOps.policy={capacity:body.target_capacity,default_owner:body.owner_email};return eventOps.policy;}
+  if(name==="save_event_response_policy" || name==="save_event_commercial_policy"){eventOps.policy={response_policy:{open:body.opening,close:body.closing,warningMinutes:body.warning,replyMinutes:body.deadline},capacity:body.target_capacity,default_owner:body.owner_email};return eventOps.policy;}
   if(name==="resolve_event_inbound"){
     const e=eventOps.providerEvents.find(e=>e.id===body.target_event&&e.state==="triage");if(!e)throw new Error("Mensagem já tratada");
     if(body.ignore_message){e.state="ignored";return;}
@@ -393,7 +393,11 @@ function opsLocalTime(value=new Date()){const p=getLocalInputDateTime(value);ret
 function opsOwnerOptions(selected=""){return '<option value="">Escolha</option>'+["eventos@embaixadacarioca.com.br","leorangel@gmail.com"].map((e)=>`<option ${e===selected?"selected":""}>${e}</option>`).join("");}
 function showOpsPlan(ids) {
   const items=getOpsWorkItems().filter((i)=>ids.includes(i.opportunityId));if(!items.length){showToast("Selecione oportunidades em aberto.");return;}
-  opsDialog("Planejar oportunidades",`<p>Confira as ${items.length} oportunidades: ${escapeHtml(items.map((i)=>i.name).join(", "))}.</p><label>Responsável<select name="owner" required>${opsOwnerOptions()}</select></label><label>Próxima ação<input name="action" maxlength="120" required/></label><label>Prazo<input name="due" type="datetime-local" required/></label>`,"Salvar plano revisado",(f)=>eventOpsRpc("plan_event_opportunities",{opportunity_ids:items.map((i)=>i.opportunityId),owner_email:f.elements.owner.value,action_text:f.elements.action.value.trim(),due_at:new Date(f.elements.due.value).toISOString()}));
+  opsDialog("Planejar oportunidades",`<p>Confira as ${items.length} oportunidades: ${escapeHtml(items.map((i)=>i.name).join(", "))}.</p><label>Responsável<select name="owner" required>${opsOwnerOptions()}</select></label><label>Próxima ação<input name="action" maxlength="120" required/></label><label>Prazo<input name="due" type="datetime-local" required/></label>`,"Salvar plano revisado",(f)=>{
+    const due=new Date(f.elements.due.value);
+    if(items.some(item=>!operationStatuses.has(normalizeProposalStatus(item.status))&&due.getTime()>CommercialPriority.eventStart(item))) throw new Error("O retorno comercial deve ocorrer até o início dos eventos selecionados.");
+    return eventOpsRpc("plan_event_opportunities",{opportunity_ids:items.map((i)=>i.opportunityId),owner_email:f.elements.owner.value,action_text:f.elements.action.value.trim(),due_at:due.toISOString()});
+  });
 }
 function showOpsRecord(item) {
   const id=crypto.randomUUID();const d=opsDialog("Registrar interação",`<p>${escapeHtml(item.name)}. Este registro não envia mensagens.</p><label>Tipo<select name="direction"><option value="inbound">Mensagem recebida</option><option value="outbound">Contato já enviado pela equipe</option><option value="internal">Nota interna</option></select></label><label>Canal<select name="channel"><option value="whatsapp">WhatsApp</option><option value="email">E-mail</option><option value="phone">Telefone</option><option value="note">Nota</option></select></label><label>Data e horário<input name="at" type="datetime-local" value="${opsLocalTime()}" required/></label><label>Mensagem / resumo<textarea name="body" rows="5" maxlength="6000" required></textarea></label><label class="event-ops-check" data-manual-confirm hidden><input name="sent" type="checkbox"/> Confirmo que este contato foi efetivamente realizado fora do sistema.</label>`,"Salvar registro",async(f)=>{if(f.elements.direction.value==="outbound"&&!f.elements.sent.checked)throw new Error("Confirme que o contato já foi realizado.");await eventOpsRpc("record_event_message",{target_opportunity:item.opportunityId,message_body:f.elements.body.value.trim(),message_channel:f.elements.channel.value,message_direction:f.elements.direction.value,message_at:new Date(f.elements.at.value).toISOString(),request_id:id});});
@@ -463,7 +467,17 @@ async function handleEventOpsClick(e) {
   const item=getOpsItems().find((i)=>i.opportunityId===eventOps.opportunity);
   if(e.target.closest("[data-ops-record]")&&item)showOpsRecord(item);if(e.target.closest("[data-ops-prepare]")&&item){try{await showOpsDraft(item);}catch(error){showToast(error.message);}}
   if(e.target.closest("[data-ops-read]")&&item){try{await eventOpsRpc("mark_event_messages_read",{target_opportunity:item.opportunityId,message_ids:eventOps.messages.filter((m)=>m.opportunity_id===item.opportunityId&&m.direction==="inbound").map((m)=>m.id)});await loadEventOperations();}catch(err){showToast(err.message);}}
-  if(e.target.closest("[data-ops-policy]"))opsDialog("Regras da operação",`<p>Valores autorizados pela gestão. A distribuição vale apenas para novos pedidos.</p><label>Capacidade simultânea autorizada<input name="capacity" type="number" min="1" max="500" value="${eventOps.policy.capacity||""}" required/></label><label>Responsável padrão<select name="owner"><option value="">Triagem manual</option>${opsOwnerOptions(eventOps.policy.default_owner).replace('<option value="">Escolha</option>',"")}</select></label>`,"Salvar regras",(f)=>eventOpsRpc("save_event_commercial_policy",{target_capacity:Number(f.elements.capacity.value),owner_email:f.elements.owner.value||null}));
+  if(e.target.closest("[data-ops-policy]") && isSuperAdminSession()) {
+    const policy=eventOps.policy.response_policy||{};
+    opsDialog("Regras da operação",`<p>Valores autorizados pela gestão. A distribuição vale apenas para novos pedidos.</p><label>Capacidade simultânea autorizada<input name="capacity" type="number" min="1" max="500" value="${eventOps.policy.capacity||""}" required/></label><label>Responsável padrão<select name="owner"><option value="">Triagem manual</option>${opsOwnerOptions(eventOps.policy.default_owner).replace('<option value="">Escolha</option>',"")}</select></label>
+      <p>Atendimento de segunda a sexta, horário de Brasília</p>
+      <label>Hora de início<input type="number" name="opening" min="0" max="23" required value="${Number(policy.open??9)}"></label>
+      <label>Hora de término<input type="number" name="closing" min="1" max="24" required value="${Number(policy.close??18)}"></label>
+      <label>Alerta em minutos úteis<input type="number" name="warning" min="1" required value="${Number(policy.warningMinutes??60)}"></label>
+      <label>Prazo de resposta em minutos úteis<input type="number" name="deadline" min="2" max="1440" required value="${Number(policy.replyMinutes??120)}"></label>`,
+      "Salvar regras",(f)=>eventOpsRpc("save_event_response_policy",{target_capacity:Number(f.elements.capacity.value),owner_email:f.elements.owner.value||null,
+        opening:Number(f.elements.opening.value),closing:Number(f.elements.closing.value),warning:Number(f.elements.warning.value),deadline:Number(f.elements.deadline.value)}));
+  }
   if(e.target.closest("[data-ops-hold]")&&item?.kind==="proposal")opsDialog("Pré-reserva com validade",`<p>${escapeHtml(item.name)}. Agenda e capacidade serão verificadas no servidor. Não confirma pagamento.</p><label>Validade<input name="until" type="datetime-local" required/></label>`,"Verificar e pré-reservar",async(f)=>{const result=await eventOpsRpc("hold_event_proposal",{target_proposal:item.id,hold_until:new Date(f.elements.until.value).toISOString()});captureEventAnalytics("reservation_held",item,{result:"held"},{entityId:item.opportunityId,dedupeKey:`reservation-held:${item.opportunityId}`});return result;});
   if(e.target.closest("[data-ops-discount]")&&item?.kind==="proposal"){const button=e.target.closest("button");button.disabled=true;try{await showOpsDiscountApproval(item.id);}catch(error){showToast(error.message);}finally{button.disabled=false;}}
 }

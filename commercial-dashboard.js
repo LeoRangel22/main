@@ -44,7 +44,8 @@ async function refreshCommercialDashboard({ force = false, source = 'refresh' } 
       const previous = new Map(state.proposals.filter(p => !p._dashboard_summary).map(p => [p.id,p]));
       state.proposals = result.rows.propostas.map(p => {
         const full = previous.get(p.id);
-        return full && Number(full.revision) === Number(p.revision) ? full : p;
+        return full && Number(full.revision) === Number(p.revision) ? {...full,signal_audited:p.signal_audited,
+          manager_exception:p.manager_exception,views_24h:p.views_24h,channel_recorded:p.channel_recorded,dashboardEvidencePending:false} : p;
       });
       state.quoteRequests = result.rows.solicitacoes_cotacao;
       state.opportunities = result.rows.oportunidades;
@@ -87,6 +88,9 @@ async function ensureFullProposal(proposalId) {
     catch (failure) { error = failure; }
     if (state.session?.user?.id !== user || state.supabase !== client || commercialStore !== store) return null;
     if (error || !data) { showToast('Não foi possível abrir os detalhes. Tente novamente antes de editar.'); return null; }
+    if (data.revision != null && row.revision===data.revision) {
+      data={...data,signal_audited:row.signal_audited,manager_exception:row.manager_exception,views_24h:row.views_24h,channel_recorded:row.channel_recorded,dashboardEvidencePending:false};
+    }
     upsertProposalState(data);
     return data;
   })();
