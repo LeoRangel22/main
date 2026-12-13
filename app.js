@@ -11997,6 +11997,10 @@ function renderActionTasks(items = getPipelineItems()) {
     nodes.actionList.innerHTML = `<p>Nenhuma ação crítica agora. O funil está limpo para novos contatos e retornos pendentes.</p>`;
     return;
   }
+  if (state.session && typeof EventPerformance !== "undefined") requestAnimationFrame(() => {
+    if (nodes.actionList.querySelector("button:enabled")?.getClientRects().length)
+      EventPerformance.measure("opening",0,items.length,innerWidth,performance.now());
+  });
   const topTask = tasks[0];
   const topItem = topTask.item;
   const topActionButton = renderActionResolutionButton(topTask);
@@ -12922,6 +12926,7 @@ function rememberPipelineReturn(kind, id) {
 }
 
 function returnToPipelineContext(fallbackStage) {
+  const started = performance.now();
   editorScrollGeneration += 1;
   const context = pipelineReturnContext;
   if (!context) { jumpToPipelineStage(fallbackStage); return; }
@@ -12935,6 +12940,7 @@ function returnToPipelineContext(fallbackStage) {
   const target = card || nodes.pipelineBoard;
   target.setAttribute("tabindex", "-1"); target.focus({preventScroll:true});
   target.scrollIntoView({block:"center",inline:"nearest",behavior:"auto"});
+  if (card) requestAnimationFrame(() => EventPerformance.measure("return",started,state.opportunities.length,innerWidth,performance.now()));
 }
 
 function renderPipelineSearchStatus(items, rows = []) {
@@ -17443,7 +17449,11 @@ function bindEvents() {
   document.getElementById("pipelineFilterSelect")?.addEventListener("change", event => {
     state.activePipelineFilter = event.target.value; renderPipeline();
   });
-  fields.pipelineSearchInput?.addEventListener("input", () => renderPipeline());
+  fields.pipelineSearchInput?.addEventListener("input", () => {
+    const started = performance.now();
+    renderPipeline();
+    requestAnimationFrame(() => EventPerformance.measure("search",started,state.opportunities.length,innerWidth,performance.now()));
+  });
   nodes.pipelineSearchClear?.addEventListener("click", () => {
     fields.pipelineSearchInput.value = "";
     renderPipeline();
