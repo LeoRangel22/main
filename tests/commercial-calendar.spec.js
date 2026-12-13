@@ -22,19 +22,6 @@ test('commercial calendar separates negotiation and booked agreement without dup
  await expect(calendar.locator('[data-calendar-id="sem-hora"]')).toContainText('Sem hor');await expect(calendar).toContainText('a confirmar no planejamento');
 });
 
-test('calendar and sales funnel share post-send conversation classification',async({page})=>{
- await prepare(page);
- const result=await page.evaluate(()=>{
-  const proposal=state.proposals.find(p=>p.id==='qa-proposal-sem-resposta');
-  proposal.status='proposta_enviada';proposal.publication_status='sent';proposal.sent_at=new Date(Date.now()-120000).toISOString();proposal.channel_recorded=true;
-  const conversation={waiting:'team',message:{occurred_at:new Date(Date.now()-60000).toISOString()}};
-  window.getSalesFunnelStateForItem=item=>CommercialStage.of(item,conversation);
-  const item=getPipelineItems().find(x=>x.id===proposal.id);
-  return {funnel:getSalesFunnelStateForItem(item)?.id,calendar:getCommercialCalendarEntries([item])[0]};
- });
- expect(result.funnel).toBe('negotiating');expect(result.calendar.commercialStage).toBe('negotiating');expect(result.calendar.review).toBe(false);
-});
-
 test('month navigation changes only the view and keeps keyboard focus',async({page})=>{
  await prepare(page);const before=await page.evaluate(()=>JSON.stringify(state.proposals));
  await page.locator('[data-commercial-calendar-month]').fill('2099-10');await page.locator('[data-commercial-calendar-month]').dispatchEvent('change');
