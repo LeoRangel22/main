@@ -207,7 +207,7 @@ function getPipelineItems() {
       rawStatus: proposal.status,
       auditedSignal: proposal.signal_audited === true,
       channelRecorded: proposal.channel_recorded ?? (Array.isArray(snapshot.commercialHistory) && snapshot.commercialHistory.some(e=>
-        ["email_envio","whatsapp_envio"].includes(e?.type) || (e?.type==="envio" && /whatsapp|e-?mail|telefone/i.test([e.channel,e.title,e.detail].join(" ")))) ? true : undefined),
+        ["email_envio","whatsapp_envio"].includes(e?.type) || (e?.type==="envio" && /whatsapp|e-?mail|telefone|outro/i.test([e.channel,e.title,e.detail].join(" ")))) ? true : undefined),
       approvedException: proposal.manager_exception === true,
       status,
       stage: getPipelineStageForItem(status, proposal.data_evento || "", snapshot),
@@ -591,6 +591,7 @@ function getTaskPlan(item) {
     const flags=[];
     const result=(stage,evidence)=>({stage,id:ids[stage],flags,evidence});
     const status=item.rawStatus||item.status;
+    if(item.dashboardEvidencePending===true) flags.push('a_conferir');
     if(['cancelado','perdido'].includes(status)) return result('perdida','Encerrada');
     if(status==='sem_retorno') return result(status,'Encerramento confirmado');
     const draft=item.isDraft || item.publicationStatus==='draft';
