@@ -82,8 +82,8 @@ test('one opportunity is counted once, preferring its working proposal to its le
 
 test('period metrics share the evidence-based sold predicate',()=>{
  const body=source.slice(source.indexOf('function renderPeriodMetrics('),source.indexOf('function toDateInputValue('));
- assert.match(body,/.filter\\(isSoldReportItem\\)/);
- assert.doesNotMatch(body,/operationStatuses\\.has/);
+ assert.ok(body.includes('.filter(isSoldReportItem'));
+ assert.ok(!body.includes('operationStatuses.has'));
 });
 
 test('an explicit move after sending survives a refresh without inventing a reply or a deposit',()=>{
