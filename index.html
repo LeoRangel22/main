@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Orçamentos de Eventos | Embaixada Carioca</title>
     <link rel="stylesheet" href="./styles.css?v=20261018-synergy" />
+    <link rel="stylesheet" href="./tokens.css?v=1" />
   </head>
   <body class="auth-locked" data-page="app">
     <main class="app-shell">
@@ -115,39 +116,39 @@
             </div>
           </section>
           <div class="owner-metrics" aria-label="Resumo do funil">
-            <button class="metric-stage-lead" type="button" data-pipeline-stage-jump="lead_recebido" aria-label="Ir para leads no funil">
+            <button class="metric-stage-lead" type="button" data-pipeline-stage-jump="lead_recebido" title="Ir para leads no funil">
               <span>Lead</span>
               <strong id="metricStageLead">0</strong>
             </button>
-            <button class="metric-stage-pronta" type="button" data-pipeline-stage-jump="proposta_pronta" aria-label="Ir para propostas em preparação no funil">
+            <button class="metric-stage-pronta" type="button" data-pipeline-stage-jump="proposta_pronta" title="Ir para propostas em preparação no funil">
               <span>Em preparação</span>
               <strong id="metricStageReady">0</strong>
             </button>
-            <button class="metric-stage-sem-resposta" type="button" data-pipeline-stage-jump="proposta_enviada" aria-label="Ir para propostas sem resposta no funil">
+            <button class="metric-stage-sem-resposta" type="button" data-pipeline-stage-jump="proposta_enviada" title="Ir para propostas sem resposta no funil">
               <span>Sem resposta</span>
               <strong id="metricStageSemResposta">0</strong>
             </button>
-            <button class="metric-stage-negociacao" type="button" data-pipeline-stage-jump="negociacao" aria-label="Ir para propostas em negociação no funil">
+            <button class="metric-stage-negociacao" type="button" data-pipeline-stage-jump="negociacao" title="Ir para propostas em negociação no funil">
               <span>Negociação</span>
               <strong id="metricStageNegociacao">0</strong>
             </button>
-            <button class="metric-stage-sinal" type="button" data-pipeline-stage-jump="confirmado" aria-label="Ir para eventos com sinal recebido no funil">
+            <button class="metric-stage-sinal" type="button" data-pipeline-stage-jump="confirmado" title="Ir para eventos com sinal recebido no funil">
               <span>Sinal</span>
               <strong id="metricStageSinal">0</strong>
             </button>
-            <button class="metric-stage-pg-restante" type="button" data-pipeline-stage-jump="pagamento_final" aria-label="Ir para pagamentos restantes no funil">
+            <button class="metric-stage-pg-restante" type="button" data-pipeline-stage-jump="pagamento_final" title="Ir para pagamentos restantes no funil">
               <span>PG restante</span>
               <strong id="metricStagePgRestante">0</strong>
             </button>
-            <button class="metric-stage-planejamento" type="button" data-pipeline-stage-jump="planejamento" aria-label="Ir para planejamento no funil">
+            <button class="metric-stage-planejamento" type="button" data-pipeline-stage-jump="planejamento" title="Ir para planejamento no funil">
               <span>Planejamento</span>
               <strong id="metricStagePlanejamento">0</strong>
             </button>
-            <button class="metric-stage-48h" type="button" data-pipeline-stage-jump="evento_proximo" aria-label="Ir para eventos de hoje e amanhã no funil">
+            <button class="metric-stage-48h" type="button" data-pipeline-stage-jump="evento_proximo" title="Ir para eventos de hoje e amanhã no funil">
               <span>48h</span>
               <strong id="metricStage48h">0</strong>
             </button>
-            <button class="metric-stage-pos-venda" type="button" data-pipeline-stage-jump="pos_venda" aria-label="Ir para pós-venda no funil">
+            <button class="metric-stage-pos-venda" type="button" data-pipeline-stage-jump="pos_venda" title="Ir para pós-venda no funil">
               <span>Pós-venda</span>
               <strong id="metricStagePosVenda">0</strong>
             </button>
@@ -843,6 +844,7 @@
     <script defer src="./commercial-rules.js?v=20261015-approval-closure"></script>
     <script defer src="./commercial-dashboard.js?v=20261007-commercial-v1"></script>
     <script defer src="./remote-approval-ui.js?v=20261018-synergy"></script>
+    <script defer src="./event-deal.js?v=1"></script>
     <script defer src="./app.js?v=20261018-synergy"></script>
     <script defer src="./event-readiness.js?v=20261018-synergy"></script>
     <script defer src="./event-operations.js?v=20261018-synergy"></script>

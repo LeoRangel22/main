@@ -2053,7 +2053,7 @@ function renderFinalReview() {
   finalReviewGrid.innerHTML = items
     .map(
       (item) => `
-        <button type="button" class="final-review-item ${item.state}" data-review-step="${item.step}" aria-label="${escapeHtml(`${item.label}: ${item.value}. ${reviewCopy.edit}`)}">
+        <button type="button" class="final-review-item ${item.state}" data-review-step="${item.step}">
           <span class="final-review-status">${item.status}</span>
           <span class="final-review-label">${item.label}</span>
           <strong>${escapeHtml(item.value)}</strong>

@@ -1,0 +1,49 @@
+:root {
+ --ec-forest:#183a2d; --ec-mist:#edf4ef; --ec-line:#6b7772; --ec-white:#fff;
+ --ec-alert:#913c21; --ec-radius:16px; --ec-gap:12px;
+}
+.deal-fields,.deal-grid {display:grid;gap:var(--ec-gap);min-width:0;border:0;padding:0}
+.deal-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}
+.deal-fields textarea,.deal-grid input {width:100%;min-width:0;box-sizing:border-box}
+dialog.action-plan-dialog {max-height:90dvh;overflow:auto}
+.deal-fields p,.action-plan-form output,.ec-panel {overflow-wrap:anywhere;padding:var(--ec-gap);border-radius:var(--ec-radius);background:var(--ec-mist);color:var(--ec-forest);font-size:14px;line-height:1.5}
+.ec-panel summary {cursor:pointer;font-weight:700}
+.ec-panel ul {padding-inline-start:18px}
+body[data-page="app"] .sales-command-grid .action-focus-card {background:var(--ec-forest);border-radius:var(--ec-radius)}
+body[data-page="app"] .action-focus-card .action-priority-reasons {font-size:14px;color:var(--ec-white)}
+body[data-page="app"] .sales-command-grid .owner-metrics button.metric-stage-lead,
+body[data-page="app"] .sales-command-grid .owner-metrics button.metric-stage-pronta,
+body[data-page="app"] .sales-command-grid .owner-metrics button.metric-stage-sem-resposta {background:var(--ec-mist);color:var(--ec-forest);border:1px solid var(--ec-line)}
+body[data-page="app"] .sales-command-grid .owner-metrics button:is(.metric-stage-lead,.metric-stage-pronta,.metric-stage-sem-resposta) :is(span,strong){color:var(--ec-forest)}
+@media screen and (max-width:760px) {
+ body.auth-connected[data-page="app"] .topbar-team-auth .team-auth-heading,
+ body.auth-connected[data-page="app"] #workspaceModeSwitch > div:first-child,
+ body.auth-connected[data-page="app"] .action-center-heading strong {display:none}
+ body.auth-connected[data-page="app"] #workspaceModeSwitch {padding:0 0 6px;gap:4px}
+ body.auth-connected[data-page="app"] .sales-command-grid .owner-metrics {order:1}
+ body.auth-connected[data-page="app"] .workspace-mode-actions {display:flex;flex-wrap:wrap;gap:4px}
+ body.auth-connected[data-page="app"] .workspace-mode-actions button {flex:1 1 72px;padding:5px;min-width:0;font-size:12px;min-height:44px}
+ body.auth-connected[data-page="app"] .topbar {gap:6px}
+ body.auth-connected[data-page="app"] .action-focus-card .action-focus-steps {margin-top:6px}
+}
+@media screen and (max-width:360px){
+ body.auth-connected[data-page="app"] .brand-lockup :is(img,p) {display:none}
+ body.auth-connected[data-page="app"] .brand-lockup h1 {font-size:16px}
+ body.auth-connected[data-page="app"] .topbar-actions .button-link {padding:4px 6px;font-size:12px}
+ body.auth-connected[data-page="app"] .topbar-actions {gap:4px}
+}
+.public-proposal-body .public-proposal-next-steps article > span {color:var(--ec-forest)}
+.public-proposal-body .public-proposal-nav a[href="#decisionActions"] {background:var(--ec-forest);color:var(--ec-white)}
+.public-proposal-body .public-proposal-nav a[href="#commercialTerms"] {background:var(--ec-mist);color:var(--ec-forest)}
+@media screen and (max-width:760px){
+ .public-form-body .public-form-hero-copy #heroSubtitle,
+ .public-form-body .public-form-intro p:not(.eyebrow) {display:none}
+ .public-form-body .public-form-hero-copy {padding:10px;gap:3px}
+ .public-form-body .public-form-hero-copy #heroTitle {font-size:20px;line-height:1.15}
+ .public-form-body .public-form-hero {min-height:0}
+ .public-form-body .public-form-shortcut {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .public-form-body .public-form-shortcut a {padding:4px}
+ .public-proposal-body .public-proposal-nav {order:2}
+ .public-proposal-body .public-proposal-nav a {order:0}
+ .public-proposal-body .public-proposal-nav a[href="#decisionActions"] {flex-basis:100%}
+}

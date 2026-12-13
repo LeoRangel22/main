@@ -3871,6 +3871,7 @@ function renderOperationalChecklist(proposal = getActiveProposal()) {
       <button class="secondary" type="button" data-operational-doc="checklist">Checklist do evento</button>
       <button class="secondary" type="button" data-operational-doc="summary">Copiar resumo</button>
     </div>
+    ${typeof renderSectorReview==="function"?renderSectorReview(handoffData):""}
     ${renderOperationalHandoffTasks(handoffData.tasks)}
     <details class="handoff-legacy-checklist">
       <summary>Controles adicionais da proposta</summary>
@@ -8002,7 +8003,7 @@ function renderSummary() {
 function renderSendReview() {
   if (!nodes.sendReviewPanel) return;
   const allItems = getProposalReviewItems();
-  const items = getProposalSendReviewItems(allItems);
+  const items = [...new Map(getProposalSendReviewItems(allItems).map(i=>[JSON.stringify([i.target,i.status,i.label,i.detail]),i])).values()];
   const summary = getProposalReviewSummary(items);
   const approved = isSendReviewApproved(allItems);
   const command = getSendReviewPrimaryCommand(summary, items, allItems);
@@ -8064,7 +8065,9 @@ function renderSendReview() {
       </div>
       <small>${escapeHtml(note)}</small>
     </div>
+    ${typeof renderDealComparison==="function"?renderDealComparison(getActiveProposal(),totals):""}
     ${channelActionButtons}
+    ${isFinanceSession() && totals.total>0 ? '<button type="button" class="secondary" data-margin-study>Simular margem</button>' : ""}
     <div class="review-command-center is-${escapeHtml(guide.tone)}">
       <div class="review-command-copy">
         <span>${escapeHtml(guide.eyebrow)}</span>
@@ -10068,6 +10071,7 @@ function renderDashboardReports(items = getPipelineItems()) {
       </article>
     </div>
     ${renderCommercialLearning(learning)}
+    ${typeof renderEventCohorts==="function"?renderEventCohorts(items):""}
     <div class="report-list">
       ${reportItems.length ? reportItems.slice(0, 14).map(renderReportItem).join("") : `<p>Nenhum item neste relatório.</p>`}
     </div>
@@ -10156,7 +10160,7 @@ function renderCommercialLearning(learning) {
       <div class="commercial-learning-kpis">
         <article><span>1ª resposta</span><strong>${escapeHtml(formatResponseTime(learning.averageResponseHours))}</strong><small>${learning.responseSamples} amostra(s)</small></article>
         <article><span>Conversão</span><strong>${learning.conversion}%</strong><small>propostas fechadas</small></article>
-        <article><span>Funil ponderado</span><strong>${escapeHtml(formatMoney(learning.weightedPipeline))}</strong><small>vendas em aberto × peso da etapa</small></article>
+        <article><span>Funil ponderado</span><strong>${escapeHtml(formatMoney(learning.weightedPipeline))}</strong><small>cenário com pesos fixos · sem calibração histórica</small></article>
         <article><span>Recompra</span><strong>${learning.repeatBuyers}</strong><small>clientes com 2+ eventos</small></article>
       </div>
       <div class="commercial-learning-breakdown">
@@ -10211,7 +10215,7 @@ function getSalesFunnelStateForItem(item) {
     !eventOps.error && !eventOps.loading && (QA_MODE || (!commercialRefreshError && commercialClient === state.supabase));
   const messages = current && item.opportunityId ? getOpsConversationMessages(item) : [];
   const conversation=messages.some(m=>["inbound","outbound"].includes(m.direction)) ? getConversationWait(messages) : null;
-  const expired=CommercialPriority.validity(item)?.expired;
+  const expired=CommercialPriority.validity(item)?.commercialExpired;
   return getSalesFunnelState(expired ? {...item,expired} : item,conversation);
 }
 
@@ -11855,6 +11859,13 @@ function openActionPlanDialog(kind, id) {
     return;
   }
   const plan = getTaskPlan(item);
+  const row=getOpportunityForItem(item);
+  const deal=row?.metadata?.negotiation || {};
+  const sale=getSalesFunnelStateForItem(item);
+  const negotiating=sale?.id==="negotiating";
+  const hint=EventDeal.cadence(item,row,sale);
+  const history=Array.isArray(deal.history)?deal.history:[];
+  const field=(key,label,required=true)=>`<label>${label}<input name="${key}" maxlength="140" ${required?"required":""} value="${escapeHtml(deal[key]||"")}" /></label>`;
   const eventStart = CommercialPriority.eventStart(item);
   const suggested = Math.min(Date.now()+864e5,Number.isFinite(eventStart) ? eventStart-36e5 : Infinity);
   const localDue = getLocalInputDateTime(plan.due || new Date(suggested));
@@ -11866,6 +11877,14 @@ function openActionPlanDialog(kind, id) {
       <option value="">Escolha uma pessoa</option>
       ${TEAM_EMAILS.map((email) => `<option value="${escapeHtml(email)}" ${plan.owner === email ? "selected" : ""}>${escapeHtml(email)}</option>`).join("")}
     </select></label>
+    ${hint?`<p role="status">${escapeHtml(hint)}</p>`:""}
+    ${negotiating?`<fieldset class="deal-fields"><legend>Negociação</legend>
+      ${field("seller","Vendedor responsável")}${field("decisor","Quem decide")}
+      <label>Decisão prevista<input type="date" name="decision" required max="${escapeHtml(item.date||"")}" value="${escapeHtml(deal.decision||"")}" /></label>
+      ${field("objection","Principal objeção",false)}
+      <label>Resultado do contato ou combinado<textarea name="agreement" maxlength="600">${escapeHtml(deal.agreement||"")}</textarea></label>
+      ${history.length?`<details><summary>Contatos registrados (${history.length})</summary>${history.slice().reverse().map(h=>`<p>${escapeHtml(formatSavedAt(h.at))} · ${escapeHtml(h.seller)} · ${escapeHtml(h.note)}</p>`).join("")}</details>`:""}
+    </fieldset>`:""}
     <label>Próximo passo<input name="action" maxlength="120" required value="${escapeHtml(plan.action === "Definir próximo passo" ? "" : plan.action)}" placeholder="Ex.: ligar para confirmar o formato" /></label>
     <label>Prazo<input name="due" type="datetime-local" required value="${localDue.date}T${localDue.time}" /></label>
     <label class="action-plan-contact"><input name="contact" type="checkbox" /> Contato realizado agora</label>
@@ -11887,6 +11906,17 @@ function openActionPlanDialog(kind, id) {
       error.textContent = "Agende o retorno antes do início do evento ou confira o desfecho.";
       return;
     }
+    let negotiation;
+    if(negotiating) {
+      try {
+        negotiation=EventDeal.record(form,deal,form.elements.contact.checked);
+        if(due.getTime()<=Date.now() || form.elements.due.value.slice(0,10)>negotiation.decision)
+          throw Error("Escolha um prazo futuro até a data de decisão.");
+      } catch(e) {
+        const alert=form.querySelector(".action-plan-error");
+        alert.hidden=false; alert.textContent=e.message; return;
+      }
+    }
     const submit = form.querySelector('[type="submit"]');
     submit.disabled = true;
     const auth = await ensureTeamSessionForWrite("salvar o plano comercial");
@@ -11901,10 +11931,12 @@ function openActionPlanDialog(kind, id) {
       responsavel_id: form.elements.owner.value === normalizeEmail(state.session?.user?.email) ? state.session?.user?.id || null : null,
       proxima_acao: form.elements.action.value.trim(),
       proxima_acao_em: due.toISOString(),
-      metadata: { ...(state.opportunities.find((row) => row.id === item.opportunityId)?.metadata || {}), next_action_source: "manual" },
+      metadata: { ...(row?.metadata || {}), ...(negotiation?{negotiation}:{}), next_action_source: "manual" },
       ...(form.elements.contact.checked ? { ultimo_contato_em: new Date().toISOString() } : {}),
     };
-    const { data, error } = await state.supabase.from("oportunidades").update(changes).eq("id", item.opportunityId).select("*").single();
+    let write = state.supabase.from("oportunidades").update(changes).eq("id", item.opportunityId);
+    if(!QA_MODE && row?.updated_at) write=write.eq("updated_at",row.updated_at);
+    const { data, error } = await write.select("*").single();
     if (error || !data) {
       form.querySelector(".action-plan-error").textContent = "Não foi possível salvar. Confira a conexão e tente novamente.";
       form.querySelector(".action-plan-error").hidden = false;
