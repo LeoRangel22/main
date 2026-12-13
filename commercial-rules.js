@@ -206,6 +206,7 @@ function getPipelineItems() {
       id: proposal.id,
       rawStatus: proposal.status,
       auditedSignal: proposal.signal_audited === true,
+      dashboardEvidencePending: proposal.dashboardEvidencePending === true,
       channelRecorded: proposal.channel_recorded ?? (Array.isArray(snapshot.commercialHistory) && snapshot.commercialHistory.some(e=>
         ["email_envio","whatsapp_envio"].includes(e?.type) || (e?.type==="envio" && /whatsapp|e-?mail|telefone|outro/i.test([e.channel,e.title,e.detail].join(" ")))) ? true : undefined),
       approvedException: proposal.manager_exception === true,
