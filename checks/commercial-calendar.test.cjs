@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync(`${__dirname}/../app.js`,'utf8');
 const CommercialStage=require("../commercial-rules.js").CommercialStage;
-const ctx=vm.createContext({CommercialStage,getSalesFunnelStateForItem:item=>CommercialStage.of(item)});vm.runInContext(source.slice(source.indexOf('function getCommercialCalendarEntries('),source.indexOf('function renderCommercialCalendar(')),ctx);
+const ctx=vm.createContext({CommercialStage,getSalesFunnelStateForItem:item=>CommercialStage.of(item,{waiting:'team',message:{occurred_at:new Date(Date.now()-60000).toISOString()}})});vm.runInContext(source.slice(source.indexOf('function getCommercialCalendarEntries('),source.indexOf('function renderCommercialCalendar(')),ctx);
 const item=(id,changes={})=>({id,kind:'proposal',opportunityId:id,status:'negociacao',date:'2026-11-04',time:'19:00',duration:3,...changes});
 const entries=rows=>ctx.getCommercialCalendarEntries(rows);
 test('one event per opportunity prefers proposal to request without multiplying revisions',()=>{
@@ -24,3 +24,8 @@ test('calendar helpers do not mutate the source items',()=>{
 });
 
 test('status confirmado sem auditoria não fecha venda',()=>assert.equal(entries([item('legacy',{status:'confirmado'})])[0].closed,false));
+
+test('calendar uses the conversation-aware commercial stage after an inbound reply',()=>{
+ const row=entries([item('replied',{status:'proposta_enviada',date:'2099-11-04',sentAt:new Date(Date.now()-120000).toISOString(),channelRecorded:true})])[0];
+ assert.equal(row.commercialStage,'negotiating');assert.equal(row.review,false);assert.equal(row.closed,false);
+});
