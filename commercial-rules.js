@@ -39,13 +39,14 @@
       const {item}=task, start=eventStart(item), due=Date.parse(plan.due);
       const days=(start-now)/864e5;
       const commercial=['Comercial','Venda'].includes(track);
+      const conflict=track==='Agenda' && task.priority>=96;
       const invalid= commercial && due>start;
       const pending=item.snapshot?.pagamentoSinal?.validacaoPendente===true || item.hasSignalProof;
       const response=task.incoming || ['alteracao','cancelar'].includes(item.clientResponse);
       const lateLead=item.kind==='request' && !item.firstReplySentAt &&
         businessMinutes(Date.parse(item.createdAt),now,policy)>=(policy.replyMinutes??120);
       const cadence= commercial && Number.isFinite(due) && today(new Date(due))===today(new Date(now));
-      const layer=invalid || (commercial && days>=0 && days<=2) ? 1 :
+      const layer=invalid || conflict || (commercial && days>=0 && days<=2) ? 1 :
         response ? 2 : lateLead ? 3 :
         pending || (item.clientResponse==='confirmar' && Date.parse(item.snapshot?.event?.signalDeadlineAt)<=now+864e5) ? 4 :
         commercial && days>=0 && days<=15 && ['proposta_enviada','negociacao'].includes(item.status) ? 5 :

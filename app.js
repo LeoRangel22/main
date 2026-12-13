@@ -10551,7 +10551,7 @@ function getSlaMeta(item) {
     const nextLimit = hours < 24 ? "24h" : hours < 48 ? "48h" : hours < 72 ? "72h" : "estourado";
     const level = hours >= 72 ? "critical" : hours >= 48 ? "danger" : hours >= 24 ? "warning" : "fresh";
     return {
-      label: `Sem retorno há ${hours || "<1"}h · limite ${nextLimit}`,
+      label: `Sem retorno há ${hours >=48 ? Math.floor(hours/24)+" dias" : (hours||"<1")+"h"} · limite ${nextLimit}`,
       level,
     };
   }
