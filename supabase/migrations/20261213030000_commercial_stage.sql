@@ -45,7 +45,7 @@ language sql stable set search_path='' as $$
  or exists(select from jsonb_array_elements(case when jsonb_typeof(p.snapshot->'commercialHistory')='array'
  then p.snapshot->'commercialHistory' else '[]'::jsonb end) h
  where h->>'type' in ('whatsapp_envio','email_envio') or (h->>'type'='envio'
- and concat(h->>'channel',h->>'detail',h->>'title') ~* 'whatsapp|e-mail|email|telefone'));
+ and concat(h->>'channel',h->>'detail',h->>'title') ~* 'whatsapp|e-mail|email|telefone|outro'));
 $$;
 revoke all on function event_private.channel_recorded from public,anon,authenticated;
 
@@ -129,3 +129,55 @@ begin
 end; $$;
 revoke all on function public.save_event_response_policy from public,anon;
 grant execute on function public.save_event_response_policy to authenticated;
+
+-- Derived evidence invalidates cached rows even when proposal revision is unchanged.
+create or replace function public.get_event_dashboard_manifest() returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare kind text; relation regclass; descriptors jsonb; records jsonb='{}'::jsonb; views jsonb; summary jsonb; identity_column text;
+begin
+ perform event_private.require_team();
+ for kind in select unnest(array['propostas','solicitacoes_cotacao','oportunidades','event_messages','event_outbox','event_reservations','event_commercial_policy','event_provider_events','active_event_handoffs','active_event_handoff_tasks','active_event_handoff_changes']) loop
+  relation=event_private.dashboard_relation(kind);
+  identity_column=case when kind in ('event_reservations','active_event_handoffs') then 'opportunity_id' else 'id' end;
+  if kind='propostas' then
+   select coalesce(jsonb_agg(jsonb_build_object('id',p.id,'version',md5(concat_ws(':',p.revision::text,
+    event_private.audited_payment(p)::text,event_private.channel_recorded(p)::text,
+    (exists(select 1 from event_private.sale_exceptions x where x.proposal_id=p.id and x.revision=p.revision))::text,
+    (select count(*)::text from public.proposta_visualizacoes v where v.proposta_id=p.id and v.created_at between now()-interval '24 hours' and now())
+   ))) order by p.id),'[]'::jsonb) into descriptors from public.propostas p;
+  elsif kind in ('solicitacoes_cotacao','oportunidades') then
+   execute format('select coalesce(jsonb_agg(jsonb_build_object(''id'',id,''version'',updated_at::text) order by id),''[]''::jsonb) from %s',relation) into descriptors;
+  else
+   execute format('select coalesce(jsonb_agg(jsonb_build_object(''id'',%1$I::text,''version'',md5(to_jsonb(r)::text)) order by %1$I),''[]''::jsonb) from %2$s r',identity_column,relation) into descriptors;
+  end if;
+  records=records||jsonb_build_object(kind,descriptors);
+ end loop;
+ select coalesce(jsonb_agg(jsonb_build_object('id',proposal_id,'version',md5(to_jsonb(a)::text)) order by proposal_id),'[]'::jsonb) into descriptors from public.get_event_discount_approvals() a;
+ records=records||jsonb_build_object('event_discount_approvals',descriptors);
+ select coalesce(jsonb_agg(to_jsonb(v) order by v.proposta_id),'[]'::jsonb) into views from (
+  select proposta_id,count(*) as view_count,min(created_at) as first_view_at,max(created_at) as created_at from public.proposta_visualizacoes group by proposta_id
+ ) v;
+ with scoped as (
+  select o.*,o.status in ('novo','em_cotacao','qualificado','lead_recebido','proposta_pronta','proposta_enviada','negociacao') and (o.data_evento is null or o.data_evento >= (now() at time zone 'America/Sao_Paulo')::date) as open_sale
+  from public.oportunidades o where coalesce(o.motivo_perda,'') !~* 'teste'
+ ), reply as (
+  select event_private.dashboard_reply_hours(metadata->>'first_reply_sent_at',created_at) as hours from scoped
+  where event_private.dashboard_reply_hours(metadata->>'first_reply_sent_at',created_at) is not null
+ )
+ select jsonb_build_object(
+  'open',count(*) filter(where open_sale),
+  'unassigned',count(*) filter(where open_sale and nullif(trim(responsavel_email),'') is null),
+  'unplanned',count(*) filter(where open_sale and (nullif(trim(proxima_acao),'') is null or proxima_acao_em is null)),
+  'overdue',count(*) filter(where open_sale and proxima_acao_em<now()),
+  'won_30d',count(*) filter(where ganho_em>=now()-interval '30 days'),
+  'lost_30d',count(*) filter(where perdido_em>=now()-interval '30 days'),
+  'created_30d',count(*) filter(where created_at>=now()-interval '30 days'),
+  'reply_samples',(select count(*) from reply),
+  'reply_median_hours',(select percentile_cont(.5) within group(order by hours) from reply),
+  'reply_p90_hours',(select percentile_cont(.9) within group(order by hours) from reply),
+  'records',jsonb_build_object('proposals',(select count(*) from public.propostas),'requests',(select count(*) from public.solicitacoes_cotacao),'opportunities',(select count(*) from public.oportunidades))
+ ) into summary from scoped;
+ return jsonb_build_object('version',1,'generated_at',now(),'records',records,'views',views,'summary',summary,'channel_health',public.get_event_channel_health());
+end; $$;
+revoke all on function public.get_event_dashboard_manifest() from public,anon;
+grant execute on function public.get_event_dashboard_manifest() to authenticated;
