@@ -1,6 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync(`${__dirname}/../app.js`,'utf8');
-const ctx=vm.createContext({CommercialStage:require("../commercial-rules.js").CommercialStage,});vm.runInContext(source.slice(source.indexOf('function getCommercialCalendarEntries('),source.indexOf('function renderCommercialCalendar(')),ctx);
+const CommercialStage=require("../commercial-rules.js").CommercialStage;
+const ctx=vm.createContext({CommercialStage,getSalesFunnelStateForItem:item=>CommercialStage.of(item)});vm.runInContext(source.slice(source.indexOf('function getCommercialCalendarEntries('),source.indexOf('function renderCommercialCalendar(')),ctx);
 const item=(id,changes={})=>({id,kind:'proposal',opportunityId:id,status:'negociacao',date:'2026-11-04',time:'19:00',duration:3,...changes});
 const entries=rows=>ctx.getCommercialCalendarEntries(rows);
 test('one event per opportunity prefers proposal to request without multiplying revisions',()=>{
