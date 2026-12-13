@@ -3029,7 +3029,19 @@ async function persistEventProposal(proposalId, changes, source = null) {
       return { data: null, error: { code: "SAVE_UNCONFIRMED", message: "Não foi possível confirmar a gravação. Suas alterações continuam no editor. Confira o histórico antes de tentar novamente." } };
     }
     if (result.error) return { data: null, error: result.error };
-    const data = Array.isArray(result.data) ? result.data.length === 1 ? result.data[0] : null : result.data;
+    let data = Array.isArray(result.data) ? result.data.length === 1 ? result.data[0] : null : result.data;
+    // Re-read server-derived payment/send evidence for the saved revision. A proposal write returns a plain row.
+    // If the evidence refresh fails, keep the row visible but flag its commercial classification for review.
+    if (data?.id && !QA_MODE) {
+      try {
+        const evidenceResult = await state.supabase.rpc("get_event_dashboard_rows", { record_type: "propostas", record_ids: [data.id] });
+        const evidence = Array.isArray(evidenceResult.data) ? evidenceResult.data.find(row => row.id === data.id) : null;
+        if (!evidenceResult.error && evidence && Number(evidence.revision) === Number(data.revision)) {
+          data = { ...data, signal_audited: evidence.signal_audited === true, manager_exception: evidence.manager_exception === true,
+            views_24h: Number(evidence.views_24h || 0), channel_recorded: evidence.channel_recorded === true, dashboardEvidencePending: false };
+        } else data = { ...data, dashboardEvidencePending: true };
+      } catch (_) { data = { ...data, dashboardEvidencePending: true }; }
+    }
     // A successful HTTP response with no saved row is not proof of persistence.
     if (!data?.id || (proposalId && data.id !== proposalId) || !Number.isSafeInteger(Number(data.revision)) || Number(data.revision) < 1 || !data.snapshot || data.snapshot._dashboard_summary) {
       return { data: null, error: { code: "SAVE_UNCONFIRMED", message: "O banco não confirmou a proposta gravada. Suas alterações continuam no editor. Atualize o histórico para conferir antes de repetir." } };
