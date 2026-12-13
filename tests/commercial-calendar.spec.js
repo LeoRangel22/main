@@ -6,6 +6,7 @@ async function prepare(page){
   const original=structuredClone(state.proposals.find(p=>p.id==='qa-proposal-sem-resposta'));
   const make=(id,date,time,status='negociacao')=>({...structuredClone(original),id,oportunidade_id:id,cliente_nome:`Cliente ${id}`,data_evento:date,horario_evento:time,duracao:3,convidados:30,total:12000,status,is_current:true,publication_status:'sent',versao:2,sent_at:null});
   const sold=make('fechado','2099-11-04','19:00','confirmado');
+  sold.signal_audited=true;
   const amendment={...structuredClone(sold),id:'rascunho-aditivo',versao:3,publication_status:'draft',snapshot:{...structuredClone(sold.snapshot),amendmentOf:{proposalId:sold.id}}};
   state.proposals=[sold,amendment,make('concorrente','2099-11-04','20:00'),make('madrugada','2099-10-31','23:00'),make('amanhecer','2099-11-01','00:30'),make('sem-hora','2099-11-05',''),make('cancelado','2099-11-04','19:00','cancelado')];
   state.quoteRequests=[];commercialCalendarMonth='2099-11';renderCommercialCalendar();

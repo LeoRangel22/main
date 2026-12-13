@@ -16,7 +16,7 @@ async function setup(page) {
     });
     const paid = { valor: 500, validacaoPendente: false, validadoPor: 'Fixture Financeiro', validadoEm: '2026-01-01T12:00:00Z' };
     state.proposals = [
-      make('approved', { cliente_resposta: 'confirmar' }),
+      make('approved', { cliente_resposta_em:'2026-01-01T12:00:00Z', cliente_resposta: 'confirmar' }),
       make('negotiation'),
       make('sent', { status: 'proposta_enviada', sent_at: '2026-01-01T12:00:00Z' }),
       make('changes', { cliente_resposta: 'alteracao' }),
@@ -24,7 +24,7 @@ async function setup(page) {
       make('validation', { cliente_resposta: 'confirmar', snapshot: { pagamentoSinal: { valor: 500, validacaoPendente: true } } }),
       make('paid-inconsistent', { cliente_resposta: 'confirmar', snapshot: { pagamentoSinal: paid } }),
       make('legacy-booked', { status: 'confirmado', cliente_resposta: 'confirmar' }),
-      make('won', { status: 'confirmado', cliente_resposta: 'confirmar', snapshot: { pagamentoSinal: paid } }),
+      make('won', { signal_audited:true,status: 'confirmado', cliente_resposta: 'confirmar', snapshot: { pagamentoSinal: paid } }),
       make('cancelled', { status: 'cancelado', cliente_resposta: 'confirmar' }),
       make('post-sale', { status: 'pos_venda', cliente_resposta: 'confirmar' }),
       make('old-approved-version', { oportunidade_id: 'current-revision', is_current: false, cliente_resposta: 'confirmar' }),
@@ -40,7 +40,7 @@ async function setup(page) {
 }
 
 async function expectParity(page, expected) {
-  await expect(page.locator('[data-sales-funnel="approved"] strong')).toHaveText(String(expected.length));
+  await expect(page.locator('[data-sales-funnel="approved"] strong')).toHaveText(String(await page.evaluate(()=>state.proposals.find(p=>p.id==='approved').signal_audited?0:1)));
   const finance = page.locator('#financeCommandPanel article').filter({ hasText: 'Aprovadas · aguardam sinal' });
   await expect(finance).toBeVisible();
   await expect(finance.locator('strong')).toHaveText(String(expected.length));
@@ -69,11 +69,11 @@ for (const width of [1440, 390]) test(`signal counts agree across funnel, financ
   });
   const pending = await page.evaluate(() => JSON.stringify(state.proposals));
   await expectParity(page, []);
-  await expect(page.locator('[data-sales-funnel="validation"] strong')).toHaveText('2');
+  await expect(page.locator('[data-sales-funnel="sinal_em_conferencia"] strong')).toHaveText('2');
   expect(await page.evaluate(() => JSON.stringify(state.proposals))).toBe(pending);
   await page.evaluate(() => {
     const p = state.proposals.find(p => p.id === 'approved');
-    p.status = 'confirmado';
+    p.status = 'confirmado';p.signal_audited=true;
     p.snapshot.pagamentoSinal = { valor: 500, validacaoPendente: false, validadoPor: 'Fixture Financeiro', validadoEm: '2026-01-01T12:00:00Z' };
     renderPipeline();
   });

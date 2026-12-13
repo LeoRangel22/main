@@ -30,7 +30,7 @@ async function mount(page) {
   });
 }
 const cards = page => page.locator("#pipelineBoard .pipeline-card");
-const ready = page => page.locator(".pipeline-stage-sales_ready");
+const ready = page => page.locator(".pipeline-stage-sales_preparation");
 const ids = column => column.locator(".pipeline-card").evaluateAll(nodes => nodes.map(node => node.dataset.pipelineCardId));
 
 test("each column sorts independently, keeps keyboard focus and preserves business data", async ({ page }) => {
@@ -46,7 +46,7 @@ test("each column sorts independently, keeps keyboard focus and preserves busine
   expect(await ids(ready(page))).toEqual(["ana", "bruna", "zulu"]);
   await page.evaluate(() => renderPipeline());
   await expect(order).toHaveValue("event");
-  expect(await page.evaluate(() => loadPipelineSorts().sales_ready)).toBe("event");
+  expect(await page.evaluate(() => loadPipelineSorts().sales_preparation)).toBe("event");
   expect(await page.evaluate(() => JSON.stringify([state.proposals, state.opportunities, state.quoteRequests]))).toBe(before);
   await page.evaluate(() => {
     window.__quoteRenders = 0;
@@ -76,7 +76,7 @@ test("search composes with the existing sales filter and clears sensitive text o
   await mount(page);
   const search = page.locator("#pipelineSearchInput");
   await search.fill("cliente");
-  await page.locator('[data-sales-funnel="ready"]').click(); await expect(cards(page)).toHaveCount(0);
+  await page.locator('[data-sales-funnel="pronta_para_envio"]').click(); await expect(cards(page)).toHaveCount(0);
   await search.fill("ana"); await expect(cards(page)).toHaveCount(1);
   await expect(page.locator("#pipelineSearchStatus")).toContainText("1 registro");
   expect(await page.evaluate(() => localStorage.getItem("embaixada_orcamentos_busca_funil_v1"))).toBeNull();
@@ -126,7 +126,7 @@ test("search and sorting fit mobile, full view includes operation/archive, and i
   await page.getByRole("button", { name: "Limpar busca", exact: true }).click();
   await expect(archived.locator("details").first()).toHaveAttribute("open", "");
   const saved = await page.evaluate(() => {
-    localStorage.setItem(PIPELINE_SORT_KEY, JSON.stringify({ sales_ready: "invalid", sales_waiting: "name", bad1: "event" }));
+    localStorage.setItem(PIPELINE_SORT_KEY, JSON.stringify({ sales_preparation: "invalid", sales_waiting: "name", bad1: "event" }));
     return loadPipelineSorts();
   });
   expect(saved).toEqual({ sales_waiting: "name" });

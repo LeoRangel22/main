@@ -25,8 +25,8 @@ for(const width of [320,390,768,1440])test('search and stage are direct at '+wid
  await expect(stage).toBeFocused();expect(audit.external).toEqual([]);expect(audit.errors).toEqual([]);
 });
 test('stage list uses the page scroll and retains an explicit empty stage',async({page})=>{
- const audit=await setup(page);await page.locator('#pipelineStageSelect').selectOption('sales_ready');
- const list=page.locator('[data-view-stage="sales_ready"] .pipeline-column-list');
+ const audit=await setup(page);await page.locator('#pipelineStageSelect').selectOption('sales_preparation');
+ const list=page.locator('[data-view-stage="sales_preparation"] .pipeline-column-list');
  const style=await list.evaluate(n=>({overflow:getComputedStyle(n).overflowY,max:getComputedStyle(n).maxHeight}));
  expect(style).toEqual({overflow:'visible',max:'none'});
  await expect(page.locator('#pipelineBoard .pipeline-column:visible')).toHaveCount(1);
@@ -36,7 +36,7 @@ test('stage list uses the page scroll and retains an explicit empty stage',async
  await expect(page.locator('#pipelineStageSelect')).toHaveValue('sales_lead');
  await expect(page.locator('#pipelineSearchStatus')).toContainText('0 nesta etapa');
  await page.locator('#pipelineSearchInput').fill('Bruna');
- await expect(page.locator('#pipelineStageSelect')).toHaveValue('sales_ready');
+ await expect(page.locator('#pipelineStageSelect')).toHaveValue('sales_preparation');
  await expect(page.locator('#pipelineBoard .pipeline-card:visible')).toHaveCount(1);
  await page.locator('#salesFunnelOverview > details > summary').click();
  await expect(page.locator('#salesFunnelOverview .sales-funnel-stages')).toBeVisible();
@@ -47,8 +47,8 @@ test('stage list uses the page scroll and retains an explicit empty stage',async
 });
 test('list and board preserve independent sort, filters and record context on return',async({page})=>{
  const audit=await setup(page);const before=await page.evaluate(()=>JSON.stringify([state.proposals,state.quoteRequests,state.opportunities]));
- await page.locator('#pipelineStageSelect').selectOption('sales_ready');
- const sort=page.locator('[data-pipeline-sort="sales_ready"]');await sort.selectOption('event');
+ await page.locator('#pipelineStageSelect').selectOption('sales_preparation');
+ const sort=page.locator('[data-pipeline-sort="sales_preparation"]');await sort.selectOption('event');
  await page.locator('#pipelineSearchInput').fill('Empresa');
  await page.locator('#pipelineFilterSelect').selectOption('noPlan');
  const selected=page.locator('#pipelineBoard .pipeline-card:visible').first();
@@ -57,7 +57,7 @@ test('list and board preserve independent sort, filters and record context on re
  await expect(page.locator('#loadedEditorBar')).toBeVisible();
  await page.getByRole('button',{name:'Voltar ao funil',exact:true}).click();
  await expect(page.locator('#pipelineViewMode')).toHaveValue('list');
- await expect(page.locator('#pipelineStageSelect')).toHaveValue('sales_ready');
+ await expect(page.locator('#pipelineStageSelect')).toHaveValue('sales_preparation');
  await expect(page.locator('#pipelineFilterSelect')).toHaveValue('noPlan');
  await expect(page.locator('#pipelineSearchInput')).toHaveValue('Empresa');
  await expect(sort).toHaveValue('event');
@@ -71,7 +71,7 @@ test('list and board preserve independent sort, filters and record context on re
 test('keyboard list at enlarged text and logout retain access boundaries',async({page})=>{
  const audit=await setup(page);await page.addStyleTag({content:'html{font-size:200%}'});
  await page.locator('#pipelineViewMode').selectOption('list');
- await page.locator('#pipelineStageSelect').selectOption('sales_ready');
+ await page.locator('#pipelineStageSelect').selectOption('sales_preparation');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
  await expect(page.locator('#pipelineSearchStatus')).toContainText('registros carregados');
  await page.evaluate(()=>{state.session=null;renderPipeline();});

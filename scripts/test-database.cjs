@@ -89,6 +89,7 @@ async function create(name) {
   return c;
 }
 async function checks(c) {
+  await require("../checks/stage-parity.cjs")(c,fixtureOwner,sql);
   // Business configuration is deliberately absent from a fresh installation.
   // Explicit fixture capacity, independent of production configuration.
   await c.query('update public.event_commercial_policy set capacity=200 where id');

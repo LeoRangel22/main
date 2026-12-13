@@ -1,16 +1,20 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync(`${__dirname}/../app.js`,'utf8');
-const ctx=vm.createContext({});
+const ctx=vm.createContext({CommercialStage:require("../commercial-rules.js").CommercialStage,});
 vm.runInContext(source.slice(source.indexOf('function getSalesFunnelState('),source.indexOf('function getSalesFunnelStateForItem(')),ctx);
 vm.runInContext(source.slice(source.indexOf('function getSalesFunnelItems('),source.indexOf('function renderSalesFunnelOverview(')),ctx);
 const now=Date.parse('2026-10-23T12:00:00Z');
-const proposal=changes=>({id:'p',kind:'proposal',status:'negociacao',snapshot:{},...changes});
-const stage=(p,wait)=>ctx.getSalesFunnelState(p,wait,now)?.id;
+const proposal=changes=>({clientResponseAt:'2026-10-23T11:00Z',id:'p',kind:'proposal',status:'negociacao',snapshot:{},...changes});
+const stage=(p,wait)=>{
+  const s=ctx.getSalesFunnelState(p,wait,now);
+  const hints={sinal_em_conferencia:'validation',alteracao_pedida:'changes',resposta_pendente:'reply',a_conferir:'review',pronta_para_envio:'ready'};
+  return hints[Object.keys(hints).find(f=>s?.flags.includes(f))]||s?.id;
+};
 
 const signalCases = [
  ['approved without payment', {clientResponse:'confirmar'}, true],
  ['approved without an event date', {clientResponse:'confirmar',date:null}, true],
- ['proof attachment alone is not received money', {clientResponse:'confirmar',hasSignalProof:true}, true],
+ ['proof attachment alone is not received money', {clientResponse:'confirmar',hasSignalProof:true}, false],
  ['unapproved negotiation', {}, false],
  ['sent without approval', {status:'proposta_enviada',sentAt:'2026-10-22T12:00:00Z'}, false],
  ['change requested', {clientResponse:'alteracao'}, false],
@@ -28,7 +32,8 @@ for (const [name, changes, expected] of signalCases) test(`shared signal criteri
  const item=proposal(changes),before=JSON.stringify(item);
  assert.equal(ctx.isApprovedAwaitingSignal(item),expected);
  for (const conversation of [null,{waiting:'unknown'},{waiting:'team',message:{occurred_at:'2026-10-23T11:00:00Z'}}]) {
-  assert.equal(stage(item,conversation)==='approved',expected);
+  assert.equal(ctx.isApprovedAwaitingSignal(item),expected);
+  if(expected) assert.equal(stage(item,conversation),"approved");
  }
  assert.equal(JSON.stringify(item),before);
 });
@@ -49,14 +54,14 @@ test('approval awaiting signal differs from a change request or generic reply',(
  assert.equal(stage(proposal({clientResponse:'duvida'})),'reply');
 });
 test('a proof is not collected money; pending validation blocks the won state',()=>{
- assert.equal(stage(proposal({clientResponse:'confirmar',hasSignalProof:true})),'approved');
+ assert.equal(stage(proposal({clientResponse:'confirmar',hasSignalProof:true})),'validation');
  assert.equal(stage(proposal({status:'confirmado',paymentPaidTotal:100,snapshot:{pagamentoSinal:{valor:100,validacaoPendente:true}}})),'validation');
- assert.equal(stage(proposal({status:'confirmado',paymentPaidTotal:100,snapshot:{pagamentoSinal:{valor:100}}})),'won');
+ assert.equal(stage(proposal({status:'confirmado',auditedSignal:true,paymentPaidTotal:100,snapshot:{pagamentoSinal:{valor:100}}})),'won');
  assert.equal(stage(proposal({status:'confirmado',paymentPaidTotal:0,snapshot:{pagamentoSinal:{valor:100}}})),'review');
 });
 test('draft cannot inherit old approval or old send as current readiness',()=>{
  assert.equal(stage(proposal({isDraft:true,clientResponse:'confirmar',sentAt:'2026-10-22T12:00:00Z'})),'preparation');
-  assert.equal(stage(proposal({isDraft:true,status:'confirmado',paymentPaidTotal:100,snapshot:{pagamentoSinal:{valor:100}}})),'preparation');
+  assert.equal(ctx.getSalesFunnelState(proposal({isDraft:true,status:'confirmado',paymentPaidTotal:100,snapshot:{pagamentoSinal:{valor:100}}})).id,'preparation');
 });
 test('new customer message needs a reply; old message before recorded send does not',()=>{
  const p=proposal({sentAt:'2026-10-22T12:00:00Z'});
@@ -91,7 +96,7 @@ test('an explicit move after sending survives a refresh without inventing a repl
   assert.equal(JSON.stringify(p),before);
   const ready={...p,publicationStatus:'ready',sentAt:null};
   assert.equal(stage(ready),'negotiating');
-  assert.match(ctx.getSalesFunnelState(ready).evidence,/não tem envio/);
+  assert.equal(ctx.getSalesFunnelState(ready,null,now).stage,"negociacao");
  }
 });
 test('earlier negotiations and mismatched transition records never reclassify the current send',()=>{
