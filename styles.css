@@ -11280,7 +11280,7 @@ body[data-page="app"] .workspace {
 .sales-command-grid .action-center {
   box-shadow: none;
   min-width: 0;
-  padding: 10px;
+  padding: 7px;
 }
 
 .sales-command-grid .owner-metrics {
@@ -11305,8 +11305,8 @@ body[data-page="app"] .workspace {
 
 .sales-command-grid .action-focus-card {
   box-shadow: none;
-  gap: 10px;
-  padding: 11px 13px;
+  gap: 8px;
+  padding: 7px 13px;
 }
 
 .sales-command-grid .action-focus-card strong {

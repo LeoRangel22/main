@@ -12,7 +12,22 @@
     if(!Number.isFinite(expires)||left>2*864e5)return null;
     return {expired:left<=0,expiresAt:new Date(expires).toISOString(),reason:left<=0?'validity_expired':'validity_48h'};
   }
-  function rank(tasks,{planFor,scheduledFor,trackFor,profile={},salesOnly=false,now=Date.now()}={}) {
+  function eventStart(item) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(item.date || '')) return NaN;
+    const time = /^([01]\d|2[0-3]):[0-5]\d/.test(item.time || '') ? item.time.slice(0,5) : '23:59';
+    return Date.parse(item.date+'T'+time+':00-03:00');
+  }
+  function businessMinutes(start, end, {open=9,close=18}={}) {
+    if (!Number.isFinite(start) || start >= end) return 0;
+    const day=86400000;
+    let elapsed=0;
+    for(let d=Math.floor((start-10800000)/day)*day+10800000;d<end;d+=day) {
+      if ([0,6].includes(new Date(d).getUTCDay())) continue;
+      elapsed+=Math.max(0,Math.min(end,d+close*36e5)-Math.max(start,d+open*36e5));
+    }
+    return elapsed/60000;
+  }
+  function rank(tasks,{planFor,scheduledFor,trackFor,profile={},salesOnly=false,policy={},now=Date.now()}={}) {
     let result=tasks.map(task=>{
       const plan=planFor(task.item),track=trackFor(task);
       const scheduled=track==='Comercial'?scheduledFor(task.item):null;
@@ -21,13 +36,40 @@
       if(plan.overdue){reasons.push('Prazo combinado vencido.');reasonCodes.push('overdue');}
       if(!plan.owner){reasons.push('Ainda sem responsável.');reasonCodes.push('unassigned');}
       if(!plan.due){reasons.push('Próximo contato sem prazo.');reasonCodes.push('unplanned');}
-      return {...task,...(scheduled&&!task.reasonCode?{title:scheduled.label,note:scheduled.note}:{}),plan,reasonCodes,reasons:reasons.filter(Boolean),priority:(scheduled&&!task.reasonCode?10:task.priority+boost)+(plan.overdue?24:0)+(!plan.owner?14:0)};
+      const {item}=task, start=eventStart(item), due=Date.parse(plan.due);
+      const days=(start-now)/864e5;
+      const commercial=['Comercial','Venda'].includes(track);
+      const conflict=track==='Agenda' && task.priority>=96;
+      const invalid= commercial && due>start;
+      const pending=item.snapshot?.pagamentoSinal?.validacaoPendente===true || item.hasSignalProof;
+      const response=task.incoming || ['alteracao','cancelar'].includes(item.clientResponse);
+      const lateLead=item.kind==='request' && !item.firstReplySentAt &&
+        businessMinutes(Date.parse(item.createdAt),now,policy)>=(policy.replyMinutes??120);
+      const cadence= commercial && Number.isFinite(due) && today(new Date(due))===today(new Date(now));
+      const layer=invalid || conflict || (commercial && days>=0 && days<=2) ? 1 :
+        response ? 2 : lateLead ? 3 :
+        pending || (item.clientResponse==='confirmar' && Date.parse(item.snapshot?.event?.signalDeadlineAt)<=now+864e5) ? 4 :
+        commercial && days>=0 && days<=15 && ['proposta_enviada','negociacao'].includes(item.status) ? 5 :
+        cadence ? 6 : 7;
+      const expected=item.contribution!=null && item.probability!=null ? item.contribution*item.probability : Number(item.total)||0;
+      const override=invalid ? {title:'Corrigir prazo de retorno',note:'O retorno está marcado depois do início do evento.'} :
+        scheduled&&!task.reasonCode&&!response ? {title:scheduled.label,note:scheduled.note} : {};
+      if(invalid) reasonCodes.push('after_start');
+      return {...task,...override,plan,layer,expected,due:Number.isFinite(due)?due:Infinity,
+        opened:layer===6 && item.views24h>=2 ? 1 : 0,reasonCodes,reasons:reasons.filter(Boolean),
+        priority:layer===1?110:(scheduled&&!task.reasonCode?10:task.priority+boost)+(plan.overdue?24:0)+(!plan.owner?14:0)};
     });
     if(salesOnly)result=result.filter(task=>['Comercial','Venda'].includes(trackFor(task)));
-    result.sort((a,b)=>b.priority-a.priority||String(a.item.id).localeCompare(String(b.item.id))||a.title.localeCompare(b.title));
-    const seen=new Set();return result.filter(task=>{const key=`${task.item.kind}:${task.item.id}:${task.title}`;if(seen.has(key))return false;seen.add(key);return true;}).slice(0,8);
+    result.sort((a,b)=>a.layer-b.layer||b.opened-a.opened||b.expected-a.expected||a.due-b.due||b.priority-a.priority);
+    const unique=new Map();
+    for(const task of result) {
+      const key=task.item.opportunityId || task.item.kind+':'+task.item.id;
+      if(!unique.has(key)) unique.set(key,{...task,otherReasons:[]});
+      else unique.get(key).otherReasons.push(task.title+' · '+task.note);
+    }
+    return [...unique.values()];
   }
-  return Object.freeze({today,validity,rank});
+  return Object.freeze({today,validity,rank,eventStart,businessMinutes});
 });
 
 /* Regras comerciais: composição do funil, versões e próximas ações. */
@@ -186,6 +228,7 @@ function getPipelineItems() {
       createdAt: proposal.created_at,
       receivedAt: receivedAtById.get(`proposal:${proposal.id}`) || "",
       updatedAt: proposal.updated_at || proposal.created_at,
+      views24h: (state.proposalViews || []).filter(v=>v.proposta_id===proposal.id && Date.parse(v.first_view_at || v.created_at)>=Date.now()-864e5).reduce((n,v)=>n+Number(v.view_count||1),0),
       sentAt: proposal.sent_at || "",
       linkExpiresAt: proposal.public_token_expires_at || "",
       reference: snapshot.referencia || "",
@@ -251,7 +294,7 @@ function getActionTasks(items = getPipelineItems()) {
 
     const response = getResponseReminder(item);
     if (response) {
-      tasks.push({ ...base, ...response });
+      tasks.push({ ...base, ...response, incoming: !item.clientResponse || item.clientResponse !== "confirmar" });
       return;
     }
 
