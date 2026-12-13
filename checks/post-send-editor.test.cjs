@@ -18,7 +18,7 @@ function fixture(){
 function setup(){
   const {before,after}=fixture();
   const state={activeProposalId:'test',activeQuoteRequestId:'quote',manualSourceKey:'',editorProposalBase:structuredClone(before),session:{user:{id:'user'}}};
-  const context=vm.createContext({structuredClone,state,upsertProposalState:row=>context.saved=row,renderLoadedEditorBar:()=>{},showToast:()=>{}});
+  const context=vm.createContext({structuredClone,state,upsertProposalState:row=>context.saved=row,renderLoadedEditorBar:()=>{},showToast:()=>{},invalidateCommercialDashboard:()=>{},refreshCommercialDashboard:async()=>{}});
   state.supabase={from:()=>({select:()=>({eq:()=>({single:async()=>({data:after,error:null})})})})};
   vm.runInContext(helpers,context);
   return {before,after,state,context};
@@ -64,6 +64,12 @@ test('accepted duplicate with identical revision is safe, changed duplicate is n
 });
 test('JSON key order does not simulate a concurrent write',()=>{
   const {before,after,context:c}=setup();after.snapshot={prices:after.snapshot.prices,totals:after.snapshot.totals,event:after.snapshot.event};
+  assert.equal(c.isOwnProposalSendRevision(before,after),true);
+});
+
+test('dashboard evidence metadata does not create a false send conflict',()=>{
+  const {before,after,context:c}=setup();
+  Object.assign(before,{signal_audited:true,manager_exception:false,views_24h:4,channel_recorded:true,dashboardEvidencePending:false});
   assert.equal(c.isOwnProposalSendRevision(before,after),true);
 });
 

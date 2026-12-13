@@ -9,7 +9,7 @@ function extract(name, text = source) {
   return text.slice(start, text.indexOf('\n}', start) + 2);
 }
 function context() {
-  const c = vm.createContext({ state: { session: null }, normalizeProposalStatus: x => x,
+  const c = vm.createContext({CommercialPriority:require("../commercial-rules.js"),CommercialStage:require("../commercial-rules.js").CommercialStage, state: { session: null }, normalizeProposalStatus: x => x,
     isLikelyEmailAddress: x => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x),
     escapeHtml: x => String(x ?? '').replace(/[&<>"']/g, x => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x])),
     formatDateFromIso: x => x, formatMoney: x => 'R$ ' + x, getProposalStatusLabel: x => x,
@@ -19,7 +19,7 @@ function context() {
     'getClientReviewPhone','getClientReviewName','clientReviewNamesMatch','getClientRelationshipReviews','renderClientRelationshipReview','renderClientQuoteComparison']) vm.runInContext(extract(name), c);
   return c;
 }
-const base = { kind: 'proposal', status: 'negociacao' };
+const base = {clientResponseAt:'2026-01-01T00:00Z', kind: 'proposal', status: 'negociacao' };
 for (const [name, changes, expected] of [
   ['adjustment does not recommend signal', {clientResponse:'alteracao'}, /pedido de alteração/],
   ['unaccepted negotiation requires evidence', {}, /evidências da etapa/],
@@ -33,7 +33,7 @@ for (const [name, changes, expected] of [
   ['status alone does not establish dispatch', {status:'proposta_enviada'}, /evidências da etapa/],
   ['recorded dispatch waits for reply', {status:'proposta_enviada',sentAt:'2020-01-01T00:00:00Z'}, /sem presumir aceite/],
   ['advanced stage without paid evidence is reviewed', {status:'confirmado'}, /evidências da etapa/],
-  ['accounted signal permits balance review only', {status:'confirmado',paymentPaidTotal:50,snapshot:{pagamentoSinal:{valor:50}}}, /Conferir o saldo calculado/],
+  ['accounted signal permits balance review only', {status:'confirmado',auditedSignal:true,paymentPaidTotal:50,snapshot:{pagamentoSinal:{valor:50}}}, /Conferir o saldo calculado/],
 ]) test(name, () => {
   const c=context(), actual=c.getClientNextAction({...base,...changes});
   assert.match(actual,expected);
@@ -146,6 +146,11 @@ test('pipeline preserves explicit unknown briefing separately from legacy calcul
   const c=pipelineContext([{id:'one',duracao:null,convidados:null,snapshot:{event:{duration:1},client:{guests:1}}}]);
   const row=c.getPipelineItems()[0]; assert.equal(row.duration,1); assert.equal(row.guests,1);
   assert.equal(row.briefingDuration,null); assert.equal(row.briefingGuests,null);
+});
+test('pipeline keeps unresolved dashboard evidence visible for review',()=>{
+  const c=pipelineContext([{id:'pending',status:'confirmado',dashboardEvidencePending:true,snapshot:{}}]);
+  const row=c.getPipelineItems()[0]; assert.equal(row.dashboardEvidencePending,true);
+  assert.ok(require('../commercial-rules.js').CommercialStage.of({status:'confirmado',dashboardEvidencePending:row.dashboardEvidencePending}).flags.includes('a_conferir'));
 });
 test('pipeline display preserves explicit choices instead of older snapshot',()=>{
   const c=pipelineContext([{id:'one',duracao:3,convidados:25,snapshot:{event:{duration:1},client:{guests:1}}}]);

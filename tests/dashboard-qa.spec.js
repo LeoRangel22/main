@@ -244,10 +244,10 @@ test.describe("Dashboard interno em modo QA", () => {
       const base = { kind: "proposal", isDraft: false, total: 1000, snapshot: {}, createdAt: "2026-10-01T12:00:00Z" };
       state.opportunities.push({ id: "qa-metrics-opp", created_at: "2026-10-01T08:00:00Z" });
       return getCommercialLearningMetrics([
-        { ...base, status: "proposta_enviada", stage: "proposta_enviada", date: createQaDate(7), opportunityId: "qa-metrics-opp", firstReplySentAt: "2026-10-01T10:00:00Z" },
-        { ...base, status: "negociacao", stage: "negociacao", date: "" },
+        { ...base, status: "proposta_enviada", stage: "proposta_enviada", sentAt:"2026-10-01T12:00:00Z", channelRecorded:true, date: createQaDate(7), opportunityId: "qa-metrics-opp", firstReplySentAt: "2026-10-01T10:00:00Z" },
+        { ...base, status: "negociacao", stage: "negociacao", clientResponse:"alteracao", date: "" },
         { ...base, status: "proposta_enviada", stage: "desfecho_pendente", date: createQaDate(-2) },
-        { ...base, status: "confirmado", stage: "confirmado", date: createQaDate(7) },
+        { ...base, status: "confirmado", stage: "confirmado", auditedSignal:true, date: createQaDate(7) },
         { ...base, status: "cancelado", stage: "cancelado", cancelReason: "Preço" },
         { ...base, status: "pos_venda", stage: "pos_venda", snapshot: { eventOutcome: { outcome: "realizado" } } },
         { ...base, total: 0, status: "negociacao", stage: "negociacao", snapshot: { eventOutcome: { outcome: "remarcado" } } },
@@ -604,7 +604,7 @@ test.describe("Dashboard interno em modo QA", () => {
     expect(paidArea).toMatch(/100,00/);
     await expect(proposalCard.locator(".pipeline-value-breakdown")).toContainText("R$ 3.057,60");
     await expect(proposalCard.locator(".pipeline-card-final-client")).toContainText("Cliente final: Grupo Andes");
-    await expect(proposalCard.locator(".pipeline-card-next-action [data-mark-paid]")).toBeVisible();
+    await expect(proposalCard.locator(".pipeline-card-next-action [data-mark-paid]")).toHaveCount(0);
     await expect(proposalCard.locator(".pipeline-card-kicker [data-mark-paid]")).toHaveCount(0);
     await expectNoBrowserErrors(errors);
   });

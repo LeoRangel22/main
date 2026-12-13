@@ -3029,7 +3029,19 @@ async function persistEventProposal(proposalId, changes, source = null) {
       return { data: null, error: { code: "SAVE_UNCONFIRMED", message: "Não foi possível confirmar a gravação. Suas alterações continuam no editor. Confira o histórico antes de tentar novamente." } };
     }
     if (result.error) return { data: null, error: result.error };
-    const data = Array.isArray(result.data) ? result.data.length === 1 ? result.data[0] : null : result.data;
+    let data = Array.isArray(result.data) ? result.data.length === 1 ? result.data[0] : null : result.data;
+    // Re-read server-derived payment/send evidence for the saved revision. A proposal write returns a plain row.
+    // If the evidence refresh fails, keep the row visible but flag its commercial classification for review.
+    if (data?.id && !QA_MODE) {
+      try {
+        const evidenceResult = await state.supabase.rpc("get_event_dashboard_rows", { record_type: "propostas", record_ids: [data.id] });
+        const evidence = Array.isArray(evidenceResult.data) ? evidenceResult.data.find(row => row.id === data.id) : null;
+        if (!evidenceResult.error && evidence && Number(evidence.revision) === Number(data.revision)) {
+          data = { ...data, signal_audited: evidence.signal_audited === true, manager_exception: evidence.manager_exception === true,
+            views_24h: Number(evidence.views_24h || 0), channel_recorded: evidence.channel_recorded === true, dashboardEvidencePending: false };
+        } else data = { ...data, dashboardEvidencePending: true };
+      } catch (_) { data = { ...data, dashboardEvidencePending: true }; }
+    }
     // A successful HTTP response with no saved row is not proof of persistence.
     if (!data?.id || (proposalId && data.id !== proposalId) || !Number.isSafeInteger(Number(data.revision)) || Number(data.revision) < 1 || !data.snapshot || data.snapshot._dashboard_summary) {
       return { data: null, error: { code: "SAVE_UNCONFIRMED", message: "O banco não confirmou a proposta gravada. Suas alterações continuam no editor. Atualize o histórico para conferir antes de repetir." } };
@@ -7496,7 +7508,7 @@ function getPipelineStageTitle(stageId) {
 
 function jumpToPipelineStage(stageId) {
   if (!stageId) return;
-  const commercialMap = {lead_recebido:"lead",proposta_pronta:"ready",proposta_enviada:"waiting",negociacao:"negotiation",confirmado:"won"};
+  const commercialMap = {lead_recebido:"lead",proposta_pronta:"preparation",proposta_enviada:"waiting",negociacao:"negotiating",confirmado:"won"};
   const commercialId = commercialMap[stageId];
   state.activePipelineFilter = commercialId ? "sales:"+commercialId : stageId;
   pipelineSelectedStage = commercialId ? "sales_"+(commercialId === "negotiation" ? "negotiating" : commercialId) : String(stageId).replace(/[^a-z0-9_-]/gi, "");
@@ -9800,7 +9812,7 @@ function getPeriodRanges(referenceDate = new Date()) {
 function renderPeriodMetrics(items) {
   if (!nodes.periodMetrics) return;
   const soldEvents = items
-    .filter((item) => item.kind === "proposal" && operationStatuses.has(normalizeProposalStatus(item.status)))
+    .filter(isSoldReportItem)
     .map((item) => ({ ...item, eventDate: parseLocalIsoDate(item.date) }))
     .filter((item) => item.eventDate);
   const realizedEvents = soldEvents.filter((item) => normalizeProposalStatus(item.status) === "pos_venda");
@@ -9837,7 +9849,7 @@ function getReportStatus(item) {
 }
 
 function isSoldReportItem(item) {
-  return item.kind === "proposal" && operationStatuses.has(normalizeProposalStatus(item.status));
+  return item.kind === "proposal" && CommercialStage.of(item).stage === "ganha";
 }
 
 function getReportDefinitions(referenceDate = new Date()) {
@@ -9862,12 +9874,12 @@ function getReportDefinitions(referenceDate = new Date()) {
     awaitingResponse: {
       title: "Propostas a responder",
       detail: "Sem resposta do cliente",
-      filter: (item) => item.kind === "proposal" && getReportStatus(item) === "proposta_enviada",
+      filter: (item) => getSalesFunnelStateForItem(item)?.id === "waiting",
     },
     negotiation: {
       title: "Propostas em negociação",
       detail: "Ajustes comerciais em andamento",
-      filter: (item) => item.kind === "proposal" && getReportStatus(item) === "negociacao",
+      filter: (item) => getSalesFunnelStateForItem(item)?.id === "negotiating",
     },
     approvedAwaitingSignal: {
       title: "Aprovadas aguardando sinal",
@@ -9877,7 +9889,7 @@ function getReportDefinitions(referenceDate = new Date()) {
     signalAwaitingFinal: {
       title: "Sinal pago aguardando saldo",
       detail: "Venda concluída; saldo ainda pendente",
-      filter: (item) => item.kind === "proposal" && getReportStatus(item) === "confirmado" && !item.hasPaymentComplete,
+      filter: (item) => isSoldReportItem(item) && item.auditedSignal && getReportStatus(item) === "confirmado" && !item.hasPaymentComplete,
     },
     awaitingPlanning: {
       title: "Eventos aguardando planejamento",
@@ -9902,7 +9914,7 @@ function getReportDefinitions(referenceDate = new Date()) {
 }
 
 function getReportItems(items) {
-  return items.map((item) => ({ ...item, eventDate: parseLocalIsoDate(item.date) }));
+  return getSalesFunnelItems(items).map((item) => ({ ...item, eventDate: parseLocalIsoDate(item.date) }));
 }
 
 function getCustomReportConfig() {
@@ -10085,12 +10097,12 @@ function getCommercialLearningMetrics(items = getPipelineItems()) {
   };
   const today = startOfDay(new Date());
   const openProposals = proposals.filter((item) => {
-    if (!["lead_recebido", "proposta_pronta", "proposta_enviada", "negociacao"].includes(getReportStatus(item))) return false;
+    if (!["lead","preparation","waiting","negotiating","approved"].includes(getSalesFunnelStateForItem(item)?.id)) return false;
     const date = item.eventDate || parseLocalIsoDate(item.date);
     return !date || date >= today;
   });
   const weightedPipeline = openProposals.reduce(
-    (sum, item) => sum + (Number(item.total) || 0) * (stageWeights[item.stage] ?? (isSoldReportItem(item) ? 1 : 0.2)),
+    (sum, item) => sum + (Number(item.total) || 0) * (stageWeights[({lead:"lead_recebido",preparation:"proposta_pronta",waiting:"proposta_enviada",negotiating:"negociacao",approved:"confirmado"})[getSalesFunnelStateForItem(item)?.id]] ?? 0.2),
     0,
   );
   const lossCounts = new Map();
@@ -10172,67 +10184,35 @@ function initializeReportDefaults() {
 }
 
 const salesFunnelStages = [
-  {id:"lead", label:"Leads recebidos", action:"Qualificar o pedido e preparar a proposta"},
-  {id:"preparation", label:"Propostas em preparação", action:"Concluir a revisão e preparar o envio"},
-  {id:"ready", label:"Prontas · falta envio", action:"Escolher o canal; se já enviou por fora, registrar o envio manual"},
-  {id:"waiting", label:"Enviadas · aguardam retorno", action:"Acompanhar o cliente no prazo combinado"},
-  {id:"negotiating", label:"Em negociação", action:"Registrar o combinado e agendar o próximo contato"},
-  {id:"changes", label:"Retorno · alterações pendentes", action:"Revisar o pedido e preparar a nova versão"},
-  {id:"reply", label:"Retorno · responder cliente", action:"Ler a conversa e definir o próximo passo"},
-  {id:"approved", label:"Aprovadas · aguardam sinal", action:"Combinar o prazo do sinal e orientar o pagamento"},
-  {id:"validation", label:"Sinal em validação", action:"Conferir o recebimento antes de confirmar a venda"},
-  {id:"won", label:"Sinal recebido", action:"Acompanhar o saldo e preparar a operação"},
-  {id:"review", label:"Situação a conferir", action:"Conferir o histórico antes de retomar o contato"},
+  {id:"lead",label:"Novo lead",action:"Responder lead"},
+  {id:"preparation",label:"Em preparação",action:"Concluir proposta"},
+  {id:"waiting",label:"Proposta enviada",action:"Registrar toque"},
+  {id:"negotiating",label:"Em negociação",action:"Registrar próximo passo"},
+  {id:"approved",label:"Aprovada · aguarda sinal",action:"Orientar sinal"},
+  {id:"won",label:"Venda ganha",action:"Abrir operação"},
 ];
 
 // Read-only commercial interpretation. It never writes a stage, sends a message,
 // or treats an approval/proof attachment as a validated payment.
 function getSalesFunnelState(item, conversation = null, now = Date.now()) {
-  if (item.stage === "desfecho_pendente" || ["cancelado", "perdido", "pos_venda", "realizado"].includes(item.status)) return null;
-  const result = (id, evidence) => ({id, evidence});
-  if (item.kind === "request") return result("lead", item.firstReplySentAt ? "Primeiro contato registrado; falta preparar a proposta." : "Pedido recebido; atendimento inicial pendente.");
-  if (item.isDraft) return result("preparation", "Rascunho de trabalho; ainda não enviado ao cliente.");
-  const payment = item.snapshot?.pagamentoSinal;
-  if (payment?.validacaoPendente === true) return result("validation", "Comprovante pendente não confirma recebimento nem reserva.");
-  const received = Number(payment?.valor) > 0 && Number(item.paymentPaidTotal) > 0;
-  const booked = ["confirmado", "pagamento_final", "planejamento", "evento_proximo"].includes(item.status);
-  if (booked) return received ? result("won", "Sinal registrado e contabilizado; confira as pendências da operação.") : result("review", "Etapa avançada sem sinal validado disponível neste registro.");
-  if (item.clientResponse === "cancelar") return result("reply", "Cliente pediu cancelamento; registrar o desfecho informado.");
-  if (item.clientResponse === "alteracao") return result("changes", "Pedido de alteração registrado na proposta de trabalho.");
-  if (item.clientResponse === "confirmar") return received ? result("review", "Aprovação e pagamento registrados; conferir a etapa comercial.") : result("approved", "Cliente aprovou. Aprovação ainda não é sinal recebido nem reserva confirmada.");
-  if (item.clientResponse) return result("reply", "Há uma resposta registrada; conferir o conteúdo e retornar.");
-  const sent = Date.parse(item.sentAt || "");
-  if (conversation?.waiting === "team" && (!Number.isFinite(sent) || Date.parse(conversation.message?.occurred_at || "") >= sent)) return result("reply", "Há mensagem do cliente sem retorno registrado da equipe.");
-  if (conversation?.waiting === "unknown") return result("review", "Não foi possível determinar o retorno com segurança; confira a conversa.");
-  // The latest explicit stage choice survives dashboard refreshes. Older rows
-  // record the transition as text. A subsequent send starts a new wait.
-  if (item.status === "negociacao") {
-    const history = item.snapshot?.commercialHistory;
-    const latest = Array.isArray(history) && history.find(entry => ["etapa", "envio", "email_envio", "whatsapp_envio"].includes(entry?.type));
-    const moved = latest?.type === "etapa" && (latest.toStatus ? latest.toStatus === "negociacao" : /→\s*Em negociação\.?$/i.test(latest.detail || ""));
-    const movedAt = Date.parse(latest?.at || "");
-    if (moved && Number.isFinite(movedAt) && (!item.sentAt || movedAt >= sent)) {
-      return result("negotiating", Number.isFinite(sent) && sent <= now
-        ? "A equipe moveu a proposta para negociação após o envio. Registre o próximo contato."
-        : "A equipe marcou a negociação. Esta versão ainda não tem envio registrado.");
-    }
-  }
-  if (Number.isFinite(sent) && sent <= now) return result("waiting", "Envio registrado. Entrega, leitura e eventuais respostas devem ser conferidas na conversa.");
-  if (item.status === "proposta_pronta" || item.publicationStatus === "ready") return result("ready", `Versão ${item.version || "atual"} pronta, ainda sem envio registrado desta versão. Envie pelo canal escolhido ou registre o envio que já fez fora do sistema.`);
-  return result("review", "A etapa comercial, sozinha, não comprova envio da proposta.");
+  const sale=CommercialStage.of(item,conversation,now);
+  return sale.id && !["pos_venda","realizado"].includes(item.status) ? sale : null;
 }
 
 // Approval is classified before conversation state, so this shared predicate
 // does not depend on channel availability or the current conversation cache.
 function isApprovedAwaitingSignal(item) {
-  return item.kind === "proposal" && getSalesFunnelState(item)?.id === "approved";
+  const sale = CommercialStage.of(item);
+  return sale.id==="approved" && !sale.flags.some(f=>["a_conferir","sinal_em_conferencia"].includes(f));
 }
 
 function getSalesFunnelStateForItem(item) {
   const current = typeof eventOps !== "undefined" && state.session?.user?.id && eventOps.loadedFor === state.session.user.id &&
     !eventOps.error && !eventOps.loading && (QA_MODE || (!commercialRefreshError && commercialClient === state.supabase));
   const messages = current && item.opportunityId ? getOpsConversationMessages(item) : [];
-  return getSalesFunnelState(item, messages.length ? getConversationWait(messages) : null);
+  const conversation=messages.some(m=>["inbound","outbound"].includes(m.direction)) ? getConversationWait(messages) : null;
+  const expired=CommercialPriority.validity(item)?.expired;
+  return getSalesFunnelState(expired ? {...item,expired} : item,conversation);
 }
 
 function getSalesFunnelItems(items) {
@@ -10254,6 +10234,7 @@ function renderSalesFunnelOverview(items) {
   root.innerHTML = `<details ${expanded ? "open" : ""}><summary>Onde cada venda está</summary><p>Resumo de todas as oportunidades. Cada oportunidade é contada uma vez; a busca e os filtros afetam a lista, não este resumo.</p>
     <div class="sales-funnel-stages">${salesFunnelStages.map(stage=>`<button type="button" data-sales-funnel="${stage.id}" aria-pressed="${state.activePipelineFilter === `sales:${stage.id}`}">
       <span>${stage.label}</span><strong>${states.filter(s=>s.id===stage.id).length}</strong><small>${stage.action}</small></button>`).join("")}</div>
+    <div class="sales-funnel-flags">${Object.entries(CommercialStage.labels).map(([flag,label])=>`<button type="button" data-sales-funnel="${flag}" aria-pressed="${state.activePipelineFilter==='sales:'+flag}">${label} <strong>${states.filter(s=>s.flags.includes(flag)).length}</strong></button>`).join("")}</div>
     <p class="sales-funnel-evidence">Leitura baseada nos registros disponíveis. Aprovação não confirma pagamento; envio registrado não comprova entrega ou leitura.</p>
     ${commercialRefreshError ? '<p role="status">Atualização pendente: confira os dados antes de decidir.</p>' : ""}</details>`;
 }
@@ -10277,9 +10258,9 @@ function renderPipelineMetrics(items = getPipelineItems()) {
 
   const commercialStates = getSalesFunnelItems(items).map(getSalesFunnelStateForItem).filter(Boolean);
   counts.lead = commercialStates.filter((entry) => entry.id === "lead").length;
-  counts.pronta = commercialStates.filter((entry) => entry.id === "ready").length;
+  counts.pronta = commercialStates.filter((entry) => entry.id === "preparation").length;
   counts.semResposta = commercialStates.filter((entry) => entry.id === "waiting").length;
-  counts.negociacao = commercialStates.filter((entry) => ["negotiating","changes","reply","approved"].includes(entry.id)).length;
+  counts.negociacao = commercialStates.filter((entry) => entry.id==="negotiating").length;
   counts.sinal = commercialStates.filter((entry) => entry.id === "won").length;
   items.forEach((item) => {
     if (item.stage === "desfecho_pendente") return;
@@ -10319,10 +10300,13 @@ function getProposalTransitionOptions(currentStatus) {
 
 function renderStatusSelect(item) {
   if (item.kind === "proposal" && item.isDraft) return "";
-  const options = item.kind === "request" ? requestStatusOptions : getProposalTransitionOptions(item.status);
+  const sale=getSalesFunnelStateForItem(item);
+  const options = item.kind === "request" ? requestStatusOptions : getProposalTransitionOptions(item.status)
+    .filter(status=>status===item.status || !operationStatuses.has(status) || sale?.id==="won" || (status==="confirmado" && isApprovedAwaitingSignal(item)));
   return `
     <details class="pipeline-status-control">
       <summary title="Mudar etapa deste registro">Mudar etapa</summary>
+      <small>${salesFunnelStages.find(s=>s.id===sale?.id)?.label || "Conferir desfecho"}</small>
       <label>
         Etapa
         <select data-pipeline-status-kind="${escapeHtml(item.kind)}" data-pipeline-status-id="${escapeHtml(item.id)}">
@@ -10342,7 +10326,9 @@ function getLeadAgeInfo(item) {
   if (!Number.isFinite(elapsed) || elapsed < 0) return null;
   const hours = Math.floor(elapsed / 36e5);
   const label = hours < 1 ? "Recebido há menos de 1h" : `Recebido há ${hours >= 48 ? Math.floor(hours/24)+" dias" : hours+"h"}`;
-  const level = hours >= 48 ? "critical" : hours >= 24 ? "danger" : hours >= 12 ? "warning" : "fresh";
+  const policy=typeof eventOps==="undefined" ? {} : eventOps.policy?.response_policy || {};
+  const minutes=CommercialPriority.businessMinutes(created.getTime(),Date.now(),policy);
+  const level=minutes >= (policy.replyMinutes??120) ? "critical" : minutes >= (policy.warningMinutes??60) ? "warning" : "fresh";
   return { label, level };
 }
 
@@ -10534,10 +10520,11 @@ function getSlaMeta(item) {
   if (item.kind === "request" && status === "lead_recebido") {
     if (item.firstReplySentAt) return { label: "Primeiro contato registrado · montar proposta", level: "success" };
     const hours = getHoursSince(item.createdAt);
-    const nextLimit = hours < 12 ? "12h" : hours < 24 ? "24h" : hours < 48 ? "48h" : "estourado";
-    const level = hours >= 48 ? "critical" : hours >= 24 ? "danger" : hours >= 12 ? "warning" : "fresh";
+    const policy=typeof eventOps==="undefined" ? {} : eventOps.policy?.response_policy || {};
+    const level=getLeadAgeInfo(item)?.level || "fresh";
+    const elapsed=hours>=48 ? Math.floor(hours/24)+" dias" : (hours||"<1")+"h";
     return {
-      label: `Tempo sem resposta: ${hours || "<1"}h · limite ${nextLimit}`,
+      label: `Tempo sem resposta: ${elapsed} · limite ${policy.replyMinutes??120} min úteis`,
       level,
     };
   }
@@ -10743,12 +10730,12 @@ function getPipelineQuickFilterDefinitions() {
     {
       id: "proposta_enviada",
       label: "Sem resposta",
-      matches: (item) => getReportStatus(item) === "proposta_enviada",
+      matches: (item) => getSalesFunnelStateForItem(item)?.id === "waiting",
     },
     {
       id: "negociacao",
       label: "Negociação",
-      matches: (item) => getReportStatus(item) === "negociacao",
+      matches: (item) => getSalesFunnelStateForItem(item)?.id === "negotiating",
     },
     {
       id: "urgent",
@@ -10778,9 +10765,7 @@ function getPipelineQuickFilterDefinitions() {
       id: "approved",
       label: "Aprovou",
       matches: (item) =>
-        item.kind === "proposal" &&
-        item.clientResponse === "confirmar" &&
-        ["proposta_enviada", "negociacao"].includes(getReportStatus(item)),
+        getSalesFunnelStateForItem(item)?.id === "approved",
     },
     {
       id: "awaitingSignal",
@@ -10825,8 +10810,8 @@ function getPipelineQuickFilterDefinitions() {
 function getFilteredPipelineItems(items = getPipelineItems()) {
   items = items.filter((item) => FunnelView.matches(item, fields.pipelineSearchInput?.value || ""));
   const activeFilter = state.activePipelineFilter || "all";
-  if (activeFilter === "sales:negotiation") return getSalesFunnelItems(items).filter(item=>["negotiating","changes","reply","approved"].includes(getSalesFunnelStateForItem(item)?.id));
-  if (activeFilter.startsWith("sales:")) return getSalesFunnelItems(items).filter(item=>getSalesFunnelStateForItem(item)?.id === activeFilter.slice(6));
+  if (activeFilter === "sales:negotiation") return getSalesFunnelItems(items).filter(item=>getSalesFunnelStateForItem(item)?.id==="negotiating");
+  if (activeFilter.startsWith("sales:")) return getSalesFunnelItems(items).filter(item=>{const sale=getSalesFunnelStateForItem(item);return sale && (sale.id===activeFilter.slice(6)||sale.flags.includes(activeFilter.slice(6)));});
   const definition = getPipelineQuickFilterDefinitions().find((filter) => filter.id === activeFilter);
   if (activeFilter === "all") return items;
   if (!definition) {
@@ -10839,7 +10824,7 @@ function getFilteredPipelineItems(items = getPipelineItems()) {
 function getActivePipelineFilterLabel() {
   const activeFilter = state.activePipelineFilter || "all";
   if (activeFilter === "sales:negotiation") return "Negociação e retornos";
-  if (activeFilter.startsWith("sales:")) return salesFunnelStages.find(stage=>stage.id === activeFilter.slice(6))?.label || "";
+  if (activeFilter.startsWith("sales:")) return CommercialStage.labels[activeFilter.slice(6)] || salesFunnelStages.find(stage=>stage.id === activeFilter.slice(6))?.label || "";
   if (activeFilter === "all") return "";
   const definition = getPipelineQuickFilterDefinitions().find((filter) => filter.id === activeFilter);
   if (definition) return definition.label;
@@ -10848,6 +10833,7 @@ function getActivePipelineFilterLabel() {
 }
 
 function renderPipelineQuickFilters(items = getPipelineItems()) {
+  items = getSalesFunnelItems(items);
   if (!nodes.pipelineQuickFilters) return;
   const definitions = getPipelineQuickFilterDefinitions();
   const activeLabel = getActivePipelineFilterLabel();
@@ -11473,6 +11459,9 @@ function getClientNextAction(item) {
     ready: "Conferir a versão pronta e registrar o envio pelo canal escolhido.",
     review: "Conferir as evidências da etapa e as pendências antes de orientar cobrança ou reserva.",
   };
+  const hints={sinal_em_conferencia:"validation",alteracao_pedida:"changes",resposta_pendente:"reply",a_conferir:"review",pronta_para_envio:"ready"};
+  const hint=Object.keys(hints).find(flag=>commercial?.flags?.includes(flag));
+  if (hint) return actions[hints[hint]];
   if (commercial && actions[commercial.id]) return actions[commercial.id];
   if (commercial?.id !== "won") return "Conferir a etapa comercial e os registros da versão atual.";
   if (status === "confirmado") return "Conferir o saldo calculado e as condições antes de orientar o pagamento restante.";
@@ -11843,7 +11832,9 @@ function openActionPlanDialog(kind, id) {
     return;
   }
   const plan = getTaskPlan(item);
-  const localDue = getLocalInputDateTime(plan.due || new Date(Date.now() + 864e5));
+  const eventStart = CommercialPriority.eventStart(item);
+  const suggested = Math.min(Date.now()+864e5,Number.isFinite(eventStart) ? eventStart-36e5 : Infinity);
+  const localDue = getLocalInputDateTime(plan.due || new Date(suggested));
   const dialog = document.createElement("dialog");
   dialog.className = "action-plan-dialog";
   dialog.innerHTML = `<form method="dialog" class="action-plan-form">
@@ -12220,8 +12211,9 @@ function getCommercialCalendarEntries(items) {
     const duration = Number(item.duration);
     const start = validDate && validTime ? day + (Number(time[1])*60+Number(time[2]))*60000 : null;
     const end = start !== null && Number.isFinite(duration) && duration > 0 ? start + duration*3600000 : null;
-    const closed = ["confirmado", "pagamento_final", "planejamento", "evento_proximo", "pos_venda", "realizado"].includes(item.status);
-    return {...item, calendarDate:validDate ? item.date : "", start, end, closed};
+    const sale = getSalesFunnelStateForItem(item) || CommercialStage.of(item);
+    const closed = sale.stage === "ganha";
+    return {...item, commercialStage:sale.id, review:sale.flags.includes("a_conferir"), calendarDate:validDate ? item.date : "", start, end, closed};
   }).sort((a,b)=>(a.calendarDate || "9999").localeCompare(b.calendarDate || "9999") || (a.start ?? Infinity)-(b.start ?? Infinity) || String(a.id).localeCompare(String(b.id)));
 }
 function getCommercialCalendarOverlap(entry, entries) {
@@ -12255,7 +12247,7 @@ function renderCommercialCalendar(items = getPipelineItems()) {
       const space = entry.kind === "proposal" ? getCommercialCalendarSpace(entry.id) : null;
       const time = entry.start === null ? "Horário a confirmar" : `${String(entry.time).slice(0,5)}${entry.end === null ? " · duração a confirmar" : ` · ${entry.duration} h`}`;
       return `<article class="commercial-calendar-event ${entry.closed ? "is-closed" : "is-negotiating"}" data-calendar-id="${escapeHtml(entry.id)}">
-        <strong>${escapeHtml(entry.name || "Cliente")}</strong><span>${entry.closed ? "Fechado comercialmente" : "Em negociação · sem reserva"}</span>
+        <strong>${escapeHtml(entry.name || "Cliente")}</strong><span>${entry.closed ? "Fechado comercialmente" : entry.review ? "Situação a conferir · sem reserva" : (salesFunnelStages.find(s=>s.id===entry.commercialStage)?.label || "A conferir")+" · sem reserva"}</span>
         <p>${escapeHtml(time)}<br/>Porte: ${entry.guests ? `${escapeHtml(entry.guests)} pax` : "a confirmar"} · ${entry.total == null ? "Valor a definir" : escapeHtml(formatMoney(entry.total))}<br/>Espaço: ${escapeHtml(space?.label || "a confirmar no planejamento")}</p>
         ${entry.kind === "proposal" ? `<button class="secondary" type="button" data-calendar-space="${escapeHtml(entry.id)}" ${space?.pending ? "disabled" : ""}>${space?.checkedAt ? "Atualizar espaço" : "Conferir espaço"}</button>` : ""}
         ${space?.checkedAt ? `<small>Consulta do plano: ${escapeHtml(formatSavedAt(space.checkedAt))}. Não confirma reserva.</small>` : ""}
@@ -12413,7 +12405,7 @@ function renderOperationsAgenda(items = getPipelineItems()) {
           kicker: item.eventDate && startOfDay(item.eventDate).getTime() === startOfDay(new Date()).getTime() ? "Hoje" : "Amanhã",
           value: item.total ? formatMoney(item.total) : getAgendaEventLabel(item),
           note: `${item.type} · ${item.guests || 0} pax`,
-          footer: getProposalStatusLabel(item.status),
+          footer: CommercialStage.of(item).id==="won" ? "Venda ganha" : "Situação a conferir",
         }),
     },
     {
@@ -12424,7 +12416,7 @@ function renderOperationsAgenda(items = getPipelineItems()) {
       render: (item) => {
         const progress = getOperationalHandoffProgress(getOperationalHandoffData(state.proposals.find(p => p.id === item.id)).tasks);
         return renderAgendaItemCard(item, {
-          kicker: getProposalStatusLabel(item.status),
+          kicker: CommercialStage.of(item).id==="won" ? "Venda ganha" : "Situação a conferir",
           value: item.total ? formatMoney(item.total) : getAgendaEventLabel(item),
           note:
             ["confirmado", "pagamento_final"].includes(getReportStatus(item))
@@ -12730,7 +12722,7 @@ function renderPipelineCard(item) {
       ? `<a class="pipeline-top-action pipeline-proof-download" href="${escapeHtml(item.remainingProof.dataUrl)}" download="${escapeHtml(item.remainingProof.nome || "comprovante-restante")}">Comprovante restante</a>`
       : "";
   const signalButton =
-    !needsOutcome && item.kind === "proposal" && !item.isDraft && !operationStatuses.has(item.status) && item.status !== "cancelado"
+    !needsOutcome && isApprovedAwaitingSignal(item)
       ? `<button class="pipeline-top-action pipeline-signal-action" type="button" data-mark-paid="${escapeHtml(item.id)}" title="Registrar sinal pago e confirmar a venda">Registrar sinal</button>`
       : "";
   const actionInsideNext = signalButton || (status === "confirmado" ? signalProofLink : "");
@@ -12758,7 +12750,7 @@ function renderPipelineCard(item) {
   const topAction = remainingButton || remainingProofLink || (status === "confirmado" ? "" : signalProofLink);
   const openButton =
     item.kind === "proposal"
-      ? `<button class="primary pipeline-open-button" type="button" data-proposal-id="${escapeHtml(item.id)}" ${salesState?.id === "ready" ? 'data-open-send="true"' : ""} title="Abrir proposta">${escapeHtml(salesState?.id === "ready" ? "Abrir envio" : getPipelineOpenButtonLabel(item, primaryAction))}</button>`
+      ? `<button class="primary pipeline-open-button" type="button" data-proposal-id="${escapeHtml(item.id)}" ${salesState?.flags.includes("pronta_para_envio") ? 'data-open-send="true"' : ""} title="Abrir proposta">${escapeHtml(salesState?.flags.includes("pronta_para_envio") ? "Abrir envio" : getPipelineOpenButtonLabel(item, primaryAction))}</button>`
       : `<button class="primary pipeline-open-button" type="button" data-use-request="${escapeHtml(item.id)}" title="Abrir lead">${escapeHtml(getPipelineOpenButtonLabel(item, primaryAction))}</button>`;
   const cancelButton =
     item.status === "cancelado"
@@ -12822,7 +12814,7 @@ function renderPipelineCard(item) {
         </div>
         <div class="pipeline-card-offer">
           <span class="pipeline-card-product">${escapeHtml(item.type || "Formato a definir")}</span>
-          ${salesStage ? `<span class="pipeline-sales-stage" data-sales-state="${salesStage.id}">${salesStage.label}</span>` : ""}
+          ${salesStage ? `<span class="pipeline-sales-stage" data-sales-state="${salesStage.id}">${salesStage.label}</span>${[...new Set(salesState.flags)].map(f=>`<small>${CommercialStage.labels[f]}</small>`).join("")}` : ""}
         </div>
       </div>
       ${riskAlertsLine}
@@ -12845,6 +12837,8 @@ function renderPipelineCard(item) {
           ${hasPlannedAction ? `<small>Sugestão do sistema: ${escapeHtml(primaryAction.label)}</small>` : ""}
           ${plan.owner ? `<small>Responsável: ${escapeHtml(plan.owner)}</small>` : ""}
           <small class="pipeline-card-reference-bottom">${escapeHtml(item.reference || "Sem referência")}</small>
+          ${salesState && !item.isDraft && item.kind==="proposal" && ["waiting","negotiating","preparation"].includes(salesState.id) && !item.hasSignalProof && !operationStatuses.has(item.status) ?
+            `<details><summary>Mais</summary><button type="button" data-review-deposit="${escapeHtml(item.id)}">Conferir sinal antes do aceite</button></details>` : ""}
           ${managementActions}
         </div>
       </details>
@@ -13063,7 +13057,7 @@ function renderPipeline() {
   renderAvailabilityAlert();
 
   const allRows = [
-    { id: "commercial", title: "Comercial", stages: salesFunnelStages.map((stage) => ({id:"sales_"+stage.id,row:"commercial",title:stage.label,description:stage.action,salesState:stage.id,legacyStage:({lead:"lead_recebido",ready:"proposta_pronta",waiting:"proposta_enviada",negotiating:"negociacao"})[stage.id]||null,statuses:[]})) },
+    { id: "commercial", title: "Comercial", stages: salesFunnelStages.map((stage) => ({id:"sales_"+stage.id,row:"commercial",title:stage.label,description:stage.action,salesState:stage.id,legacyStage:({lead:"lead_recebido",preparation:"proposta_pronta",waiting:"proposta_enviada",negotiating:"negociacao"})[stage.id]||null,statuses:[]})) },
     { id: "operation", title: "Operação", stages: funnelStages.filter((stage) => stage.row === "operation") },
     { id: "archive", title: "Encerrados", stages: funnelStages.filter((stage) => stage.row === "archive") },
   ];
@@ -13855,7 +13849,7 @@ async function updateProposalStatus(proposalId, nextStatus, signalInfo = null, o
         "etapa",
         "Etapa alterada",
         `${getProposalStatusLabel(proposal.status)} → ${getProposalStatusLabel(nextStatus)}.`,
-        { toStatus: normalizedNext },
+        { toStatus: normalizedNext, reason: options.reason },
       ),
     );
   }
@@ -13992,7 +13986,9 @@ async function movePipelineItem(kind, id, nextStatus) {
     stage: pipelineSelectedStage, filter: state.activePipelineFilter, mode: pipelineViewMode,
     term: fields.pipelineSearchInput?.value, workspace: state.workspaceMode,
   } : null;
-  await updateProposalStatus(id, nextStatus, null, { pipelineOrigin });
+  const reason=window.prompt("Motivo da mudança de etapa")?.trim();
+  if (!reason) { renderPipeline(); return; }
+  await updateProposalStatus(id, nextStatus, null, { pipelineOrigin,reason });
 }
 
 async function initSupabase() {
@@ -15933,6 +15929,9 @@ function isOwnProposalSendRevision(before, after) {
   const comparable = row => {
     const copy = structuredClone(row);
     for (const key of ["revision", "updated_at", "publication_status", "sent_at", "status"]) delete copy[key];
+    // Dashboard evidence is derived metadata, not proposal content. The send
+    // RPC can return the plain row without these fields.
+    for (const key of ["signal_audited", "manager_exception", "views_24h", "channel_recorded", "dashboardEvidencePending"]) delete copy[key];
     // The stage trigger assigns a follow-up only when ready becomes sent.
     if (before.status === "proposta_pronta") {
       delete copy.proxima_acao; delete copy.proxima_acao_em;
@@ -15977,7 +15976,10 @@ async function reconcileProposalEditorAfterSend(context) {
   // Do not reapply the snapshot or mark the editor clean: typing during the send
   // remains local and dirty, while the next save uses the acknowledged revision.
   state.editorProposalBase = structuredClone(result.data);
-  upsertProposalState(result.data);
+  const reconciled = { ...result.data, dashboardEvidencePending: true };
+  upsertProposalState(reconciled);
+  invalidateCommercialDashboard();
+  try { await refreshCommercialDashboard({ force: true, source: "refresh" }); } catch (_) { /* pending marker remains visible */ }
   renderLoadedEditorBar();
   return "reconciled";
 }
@@ -17526,7 +17528,7 @@ function bindEvents() {
   });
   document.getElementById("salesFunnelOverview")?.addEventListener("click", event => {
     const button = event.target.closest("[data-sales-funnel]");
-    if (!button || !salesFunnelStages.some(stage=>stage.id === button.dataset.salesFunnel)) return;
+    if (!button || (!salesFunnelStages.some(stage=>stage.id === button.dataset.salesFunnel) && !Object.hasOwn(CommercialStage.labels,button.dataset.salesFunnel))) return;
     const id = button.dataset.salesFunnel;
     state.activePipelineFilter = state.activePipelineFilter === `sales:${id}` ? "all" : `sales:${id}`;
     renderPipeline();
@@ -17680,8 +17682,17 @@ function bindEvents() {
       await safeOpenSavedProposal(button.dataset.proposalId, "Funil", button.dataset.openSend ? "review" : "client");
       return;
     }
+    const review = event.target.closest("button[data-review-deposit]");
+    if (review) {
+      const item = getPipelineItems().find(row=>row.id===review.dataset.reviewDeposit);
+      if (item && window.confirm("Ainda não há aceite datado desta versão. Abrir a proposta para conferir o histórico e o comprovante?"))
+        await safeOpenSavedProposal(item.id,"Funil","client");
+      return;
+    }
     const paidButton = event.target.closest("button[data-mark-paid]");
     if (paidButton) {
+      const current = getPipelineItems().find(i=>i.id===paidButton.dataset.markPaid);
+      if (!current || !isApprovedAwaitingSignal(current)) { renderPipeline(); return; }
       updateProposalStatus(paidButton.dataset.markPaid, "confirmado");
       return;
     }

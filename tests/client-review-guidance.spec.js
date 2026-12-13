@@ -31,7 +31,7 @@ async function setup(page, width = 1440) {
     });
     second.snapshot.event.duration = null; second.snapshot.client.guests = null;
     state.proposals = [first, second,
-      make('synth-b1', 'Marina Alves Duarte Costa', 'two@example.test', '(21) 98765-4321', { total: 9876, cliente_resposta: 'confirmar' }),
+      make('synth-b1', 'Marina Alves Duarte Costa', 'two@example.test', '(21) 98765-4321', { total: 9876, cliente_resposta_em:'2026-12-01T12:00Z', cliente_resposta: 'confirmar' }),
       make('synth-c1', 'Bruno Tavares', 'three@example.test', '21911112222'),
       make('synth-d1', 'Marina Duarte Costa', '', ''),
     ];

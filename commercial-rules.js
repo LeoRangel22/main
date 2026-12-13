@@ -87,8 +87,8 @@ function normalizeRequestStatus(status) {
 
 function normalizeProposalStatus(status) {
   const legacy = {
-    rascunho: "proposta_enviada",
-    qualificado: "proposta_enviada",
+    rascunho: "proposta_pronta",
+    qualificado: "proposta_pronta",
     aguardando_sinal: "negociacao",
     pronto: "planejamento",
     pre_evento: "evento_proximo",
@@ -204,6 +204,12 @@ function getPipelineItems() {
     return {
       kind: "proposal",
       id: proposal.id,
+      rawStatus: proposal.status,
+      auditedSignal: proposal.signal_audited === true,
+      dashboardEvidencePending: proposal.dashboardEvidencePending === true,
+      channelRecorded: proposal.channel_recorded ?? (Array.isArray(snapshot.commercialHistory) && snapshot.commercialHistory.some(e=>
+        ["email_envio","whatsapp_envio"].includes(e?.type) || (e?.type==="envio" && /whatsapp|e-?mail|telefone|outro/i.test([e.channel,e.title,e.detail].join(" ")))) ? true : undefined),
+      approvedException: proposal.manager_exception === true,
       status,
       stage: getPipelineStageForItem(status, proposal.data_evento || "", snapshot),
       name: proposal.cliente_nome || "Cliente",
@@ -228,7 +234,7 @@ function getPipelineItems() {
       createdAt: proposal.created_at,
       receivedAt: receivedAtById.get(`proposal:${proposal.id}`) || "",
       updatedAt: proposal.updated_at || proposal.created_at,
-      views24h: (state.proposalViews || []).filter(v=>v.proposta_id===proposal.id && Date.parse(v.first_view_at || v.created_at)>=Date.now()-864e5).reduce((n,v)=>n+Number(v.view_count||1),0),
+      views24h: proposal.views_24h ?? (state.proposalViews || []).filter(v=>v.proposta_id===proposal.id && Date.parse(v.first_view_at || v.created_at)>=Date.now()-864e5).reduce((n,v)=>n+Number(v.view_count||1),0),
       sentAt: proposal.sent_at || "",
       linkExpiresAt: proposal.public_token_expires_at || "",
       reference: snapshot.referencia || "",
@@ -273,6 +279,7 @@ function getActionTasks(items = getPipelineItems()) {
   const tasks = [];
   items.forEach((item) => {
     const status = getReportStatus(item);
+    if (["cancelado","perdido"].includes(status)) return;
     const hours = getHoursSince(item.sentAt || item.updatedAt || item.createdAt);
     const eventDate = parseLocalIsoDate(item.date);
     const base = {
@@ -292,6 +299,11 @@ function getActionTasks(items = getPipelineItems()) {
       return;
     }
 
+    if (item.kind==="proposal" && operationStatuses.has(item.status) && !item.auditedSignal && !item.approvedException &&
+        !item.snapshot?.pagamentoSinal?.validacaoPendente && item.status!=="pos_venda") {
+      tasks.push({...base,title:"Conferir venda",note:"Etapa avançada sem sinal validado. Verifique o extrato e o histórico.",track:"Financeiro",priority:98});
+      return;
+    }
     const response = getResponseReminder(item);
     if (response) {
       tasks.push({ ...base, ...response, incoming: !item.clientResponse || item.clientResponse !== "confirmar" });
@@ -457,7 +469,7 @@ function getActionTasks(items = getPipelineItems()) {
     const index=tasks.findIndex(t=>t.item.id===item.id&&t.track==="Comercial");
     if(index>=0)tasks[index]=replacement;else tasks.push(replacement);
   });
-  return CommercialPriority.rank(tasks,{planFor:getTaskPlan,scheduledFor:getScheduledReturnInfo,trackFor:getActionTrack,profile:getTeamProfile(),salesOnly:state.workspaceMode==="sales"});
+  return CommercialPriority.rank(tasks,{policy:typeof eventOps==="undefined"?{}:eventOps.policy?.response_policy||{},planFor:getTaskPlan,scheduledFor:getScheduledReturnInfo,trackFor:getActionTrack,profile:getTeamProfile(),salesOnly:state.workspaceMode==="sales"});
 }
 
 function getTaskPlan(item) {
@@ -562,4 +574,60 @@ function getTaskPlan(item) {
     });
   }
   return Object.freeze({ normalize, matches, receiptDates, sort, sortKeys });
+});
+
+
+// Status is a storage detail. Only server-verified evidence can release a sale.
+(function(root, factory) {
+  const api=factory();
+  if (typeof module==='object' && module.exports)
+    module.exports=Object.freeze({...module.exports,CommercialStage:api,normalizeProposalStatus});
+  else root.CommercialStage=api;
+})(globalThis,function(){
+  const ids={entrada:'lead',preparacao:'preparation',enviada:'waiting',negociacao:'negotiating',aprovada:'approved',ganha:'won'};
+  const labels={pronta_para_envio:'Pronta para envio',resposta_pendente:'Responder cliente',
+    alteracao_pedida:'Alteração pedida',sinal_em_conferencia:'Sinal em conferência',
+    a_conferir:'Situação a conferir',validade_vencida:'Validade vencida',possivel_duplicado:'Possível duplicado'};
+  function of(item,conversation=null,now=Date.now()){
+    const flags=[];
+    const result=(stage,evidence)=>({stage,id:ids[stage],flags,evidence});
+    const status=item.rawStatus||item.status;
+    if(item.dashboardEvidencePending===true) flags.push('a_conferir');
+    if(['cancelado','perdido'].includes(status)) return result('perdida','Encerrada');
+    if(status==='sem_retorno') return result(status,'Encerramento confirmado');
+    const draft=item.isDraft || item.publicationStatus==='draft';
+    if(!draft && item.isCurrentVersion!==false && (item.auditedSignal===true || item.approvedException===true))
+      return result('ganha',item.auditedSignal?'Sinal validado pelo Financeiro.':'Exceção aprovada pelo gestor.');
+    const today=new Date(now-10800000).toISOString().slice(0,10);
+    if(item.stage==='desfecho_pendente'||(item.date && item.date<today)) return result('desfecho_a_apurar','Data passada. Conferir desfecho.');
+    if(item.kind==='request') return result('entrada','Atendimento inicial ou preparação da proposta.');
+    const sent=Date.parse(item.sentAt), sentOk=sent<=now && item.isCurrentVersion!==false && item.channelRecorded!==false;
+    const accepted=Date.parse(item.clientResponseAt);
+    const response=item.clientResponse;
+    const payment=item.snapshot?.pagamentoSinal;
+    const review=['confirmado','pagamento_final','planejamento','evento_proximo','pos_venda','realizado'].includes(status);
+    if(review || (conversation?.waiting==='unknown' && response!=='confirmar') || (payment && payment.validacaoPendente!==true)) flags.push('a_conferir');
+    if(item.possibleDuplicate) flags.push('possivel_duplicado');
+    if(item.expired || Date.parse(item.linkExpiresAt)<=now) flags.push('validade_vencida');
+    if(draft) return result(item.version>1?'negociacao':'preparacao','Rascunho sem aceite desta versão.');
+    if(payment?.validacaoPendente===true || item.hasSignalProof) flags.push('sinal_em_conferencia');
+    if(response==='confirmar' && accepted<=now && (!Number.isFinite(sent)||accepted>=sent) && item.isCurrentVersion!==false)
+      return result('aprovada','Aceite datado desta versão. Aprovação ainda não é sinal recebido nem reserva confirmada.');
+    if(!flags.includes('a_conferir') && (response==='confirmar'||flags.includes('sinal_em_conferencia'))) flags.push('a_conferir');
+    if(response==='alteracao') flags.push('alteracao_pedida');
+    if((response && !['alteracao','confirmar'].includes(response)) ||
+      (conversation?.waiting==='team' && (!sentOk || Date.parse(conversation.message?.occurred_at)>=sent))) flags.push('resposta_pendente');
+    const history=item.snapshot?.commercialHistory;
+    const last=Array.isArray(history) && history.find(e=>['etapa','envio','email_envio','whatsapp_envio'].includes(e?.type));
+    const moved=status==='negociacao' && last?.type==='etapa' && (last.toStatus?last.toStatus==='negociacao':/→\s*Em negociação\.?$/i.test(last.detail||'')) &&
+      Date.parse(last.at)<=now && (!sentOk || Date.parse(last.at)>=sent);
+    if(moved || flags.includes('alteracao_pedida') || flags.includes('resposta_pendente') || item.pendingDraftId&&!review)
+      return result('negociacao','Negociação em curso. Registre o próximo contato.');
+    if(sentOk) return result('enviada','Envio registrado. Entrega e leitura não comprovadas pelo envio.');
+    if(!['rascunho','qualificado'].includes(status) && (status==='proposta_pronta'||item.publicationStatus==='ready'))
+      flags.push('pronta_para_envio');
+    else if(!flags.includes('a_conferir')) flags.push('a_conferir');
+    return result('preparacao','Sem envio comprovado da versão vigente.');
+  }
+  return Object.freeze({of,labels});
 });
