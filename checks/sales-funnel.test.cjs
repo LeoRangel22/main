@@ -80,6 +80,12 @@ test('one opportunity is counted once, preferring its working proposal to its le
  assert.equal(ctx.getSalesFunnelItems([{...lead,opportunityId:''},{...p,opportunityId:''}]).length,2);
 });
 
+test('period metrics share the evidence-based sold predicate',()=>{
+ const body=source.slice(source.indexOf('function renderPeriodMetrics('),source.indexOf('function toDateInputValue('));
+ assert.match(body,/.filter\\(isSoldReportItem\\)/);
+ assert.doesNotMatch(body,/operationStatuses\\.has/);
+});
+
 test('an explicit move after sending survives a refresh without inventing a reply or a deposit',()=>{
  const sentAt='2026-10-22T12:00:00Z',at='2026-10-23T10:00:00Z';
  for(const entry of [{type:'etapa',at,detail:'Proposta sem resposta → Em negociação.'},{type:'etapa',at,toStatus:'negociacao'}]) {
