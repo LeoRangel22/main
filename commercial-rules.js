@@ -2,15 +2,16 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.CommercialPriority=api;})(typeof globalThis!=='undefined'?globalThis:this,function(){
   function today(now=new Date()) { const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);const get=type=>parts.find(p=>p.type===type).value;return `${get('year')}-${get('month')}-${get('day')}`; }
   function validity(item,now=Date.now()) {
-    if(item.kind!=='proposal'||item.isDraft||item.clientResponse||item.status!=='proposta_enviada'||(item.date&&item.date<today(new Date(now))))return null;
+    if(item.kind!=='proposal'||item.isDraft||item.publicationStatus==='draft'||item.isCurrentVersion===false||item.auditedSignal||item.approvedException||item.clientResponse||!['proposta_enviada','negociacao'].includes(item.rawStatus||item.status)||(item.date&&item.date<today(new Date(now))))return null;
     const days=Number(String(item.snapshot?.event?.validity||'').match(/^\s*(\d+)\s*(?:dia|day)/i)?.[1]);
     const issued=Date.parse(item.sentAt||item.createdAt||'');
     const commercial=days>0&&Number.isFinite(issued)?issued+days*864e5:Infinity;
     const link=Date.parse(item.linkExpiresAt||'');
-    const expires=Math.min(commercial,Number.isFinite(link)?link:Infinity);
+    const access=Number.isFinite(link)?link:Infinity;
+    const expires=Math.min(commercial,access);
     const left=expires-now;
     if(!Number.isFinite(expires)||left>2*864e5)return null;
-    return {expired:left<=0,expiresAt:new Date(expires).toISOString(),reason:left<=0?'validity_expired':'validity_48h'};
+    return {commercialExpired:commercial<=now,linkExpired:access<=now,linkOnly:access<commercial && commercial>now,expired:left<=0,expiresAt:new Date(expires).toISOString(),reason:left<=0?'validity_expired':'validity_48h'};
   }
   function eventStart(item) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(item.date || '')) return NaN;
@@ -40,7 +41,7 @@
       const days=(start-now)/864e5;
       const commercial=['Comercial','Venda'].includes(track);
       const conflict=track==='Agenda' && task.priority>=96;
-      const invalid= commercial && due>start;
+      const invalid= commercial && due>=start;
       const pending=item.snapshot?.pagamentoSinal?.validacaoPendente===true || item.hasSignalProof;
       const response=task.incoming || ['alteracao','cancelar'].includes(item.clientResponse);
       const lateLead=item.kind==='request' && !item.firstReplySentAt &&
@@ -52,7 +53,8 @@
         commercial && days>=0 && days<=15 && ['proposta_enviada','negociacao'].includes(item.status) ? 5 :
         cadence ? 6 : 7;
       const expected=item.contribution!=null && item.probability!=null ? item.contribution*item.probability : Number(item.total)||0;
-      const override=invalid ? {title:'Corrigir prazo de retorno',note:'O retorno está marcado depois do início do evento.'} :
+      const override=invalid && start<=now ? {title:'Apurar evento iniciado',note:'Confira realização, reserva e sinal antes de qualquer contato.'} :
+        invalid ? {title:'Corrigir prazo de retorno',note:'O retorno está marcado no início ou depois do início do evento.'} :
         scheduled&&!task.reasonCode&&!response ? {title:scheduled.label,note:scheduled.note} : {};
       if(invalid) reasonCodes.push('after_start');
       return {...task,...override,plan,layer,expected,due:Number.isFinite(due)?due:Infinity,
@@ -464,8 +466,13 @@ function getActionTasks(items = getPipelineItems()) {
   // Validity is an actionable risk even when a return was scheduled after expiry.
   items.forEach(item=>{
     const risk=CommercialPriority.validity(item);
-    if(!risk)return;
+    if(!risk || item.hasSignalProof || item.snapshot?.pagamentoSinal?.validacaoPendente || item.stage==='desfecho_pendente')return;
     const replacement={item,title:risk.expired?"Revisar validade antes de retomar":"Retomar antes de vencer a validade",note:risk.expired?"A validade terminou. Confira preço, agenda e condições antes de reenviar; não prometa reserva automaticamente.":"A validade termina nas próximas 48 horas. Confira o retorno combinado e priorize uma decisão com o cliente.",priority:risk.expired?86:80,track:"Comercial",reasonCode:risk.reason,meta:`${item.date?formatDateFromIso(item.date):"Data a definir"} · ${item.guests||0} pax`};
+    if(risk.linkOnly) {
+      replacement.title=risk.expired?"Conferir link expirado":"Conferir acesso à proposta";
+      replacement.note="O prazo de acesso ao link é diferente da validade comercial. Confira a versão antes de renovar o acesso.";
+    }
+    if(tasks.some(t=>t.item.id===item.id && t.incoming))return;
     const index=tasks.findIndex(t=>t.item.id===item.id&&t.track==="Comercial");
     if(index>=0)tasks[index]=replacement;else tasks.push(replacement);
   });
@@ -587,7 +594,7 @@ function getTaskPlan(item) {
   const ids={entrada:'lead',preparacao:'preparation',enviada:'waiting',negociacao:'negotiating',aprovada:'approved',ganha:'won'};
   const labels={pronta_para_envio:'Pronta para envio',resposta_pendente:'Responder cliente',
     alteracao_pedida:'Alteração pedida',sinal_em_conferencia:'Sinal em conferência',
-    a_conferir:'Situação a conferir',validade_vencida:'Validade vencida',possivel_duplicado:'Possível duplicado'};
+    a_conferir:'Situação a conferir',link_expirado:'Link expirado',validade_vencida:'Validade comercial vencida',possivel_duplicado:'Possível duplicado'};
   function of(item,conversation=null,now=Date.now()){
     const flags=[];
     const result=(stage,evidence)=>({stage,id:ids[stage],flags,evidence});
@@ -608,7 +615,9 @@ function getTaskPlan(item) {
     const review=['confirmado','pagamento_final','planejamento','evento_proximo','pos_venda','realizado'].includes(status);
     if(review || (conversation?.waiting==='unknown' && response!=='confirmar') || (payment && payment.validacaoPendente!==true)) flags.push('a_conferir');
     if(item.possibleDuplicate) flags.push('possivel_duplicado');
-    if(item.expired || Date.parse(item.linkExpiresAt)<=now) flags.push('validade_vencida');
+    const priority=typeof module==='object' && module.exports ? module.exports : globalThis.CommercialPriority;
+    if(Date.parse(item.linkExpiresAt)<=now) flags.push('link_expirado');
+    if(item.expired || priority?.validity?.(item,now)?.commercialExpired) flags.push('validade_vencida');
     if(draft) return result(item.version>1?'negociacao':'preparacao','Rascunho sem aceite desta versão.');
     if(payment?.validacaoPendente===true || item.hasSignalProof) flags.push('sinal_em_conferencia');
     if(response==='confirmar' && accepted<=now && (!Number.isFinite(sent)||accepted>=sent) && item.isCurrentVersion!==false)

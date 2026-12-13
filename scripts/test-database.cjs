@@ -206,6 +206,20 @@ async function concurrent(c,name) {
     const legacy=(await c.query("insert into oportunidades(cliente_nome,status) values('Upgrade fixture','proposta_pronta') returning id")).rows[0];
     const preserved=(await c.query("insert into propostas(oportunidade_id,cliente_nome,status,publication_status,snapshot) values($1,'Upgrade fixture','proposta_pronta','ready','{\"historyMarker\":\"preserve\"}') returning id,public_token",[legacy.id])).rows[0];
     for(const f of migrationFiles.filter(f=>f>=priority)) await apply(c,`supabase/migrations/${f}`);
+    await c.query('begin');
+    try {
+      const guarded=await c.query(`
+        insert into oportunidades(cliente_nome,status,data_evento,horario_evento)
+        select 'Deadline fixture','negociacao',local_start::date,local_start::time
+        from (select (now() at time zone 'America/Sao_Paulo') + interval '1 hour' local_start) f
+        returning proxima_acao_em=now() as immediate, id`);
+      assert.equal(guarded.rows[0].immediate,true);
+      const manual=await c.query(`
+        update oportunidades set proxima_acao_em=now()+interval '15 minutes',
+          metadata=metadata||'{"next_action_source":"manual"}'::jsonb
+        where id=$1 returning proxima_acao_em=now()+interval '15 minutes' as preserved`,[guarded.rows[0].id]);
+      assert.equal(manual.rows[0].preserved,true);
+    } finally { await c.query('rollback'); }
     const after=(await c.query('select id,public_token,revision,snapshot from propostas where id=$1',[preserved.id])).rows[0];
     assert.equal(after.public_token,preserved.public_token); assert.equal(after.snapshot.historyMarker,'preserve'); assert.equal(Number(after.revision),1);
     console.log('PASS upgrade preserves history and links');

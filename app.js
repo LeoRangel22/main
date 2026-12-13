@@ -10471,6 +10471,11 @@ function getPipelinePrimaryAction(item) {
 
 function getPipelineRiskAlerts(item) {
   const alerts = [];
+  const review = portfolioReview(item);
+  if (review) alerts.push({level:"critical",label:review});
+  const risk = CommercialPriority.validity(item);
+  if (risk?.commercialExpired) alerts.push({level:"danger",label:"Validade comercial vencida"});
+  if (risk?.linkExpired) alerts.push({level:"danger",label:"Link expirado"});
   const status = getReportStatus(item);
   const daysUntil = getDaysUntilEvent(item);
   const age = getLeadAgeInfo(item);
@@ -10710,10 +10715,27 @@ function navigateWorkspaceSection(hash, moveFocus = true) {
   target.scrollIntoView({ block: "start", behavior: "auto" });
 }
 
+function portfolioReview(item) {
+  const sale = CommercialStage.of(item);
+  const open = ["entrada","preparacao","enviada","negociacao","aprovada"].includes(sale.stage);
+  const now = Date.now();
+  const start = CommercialPriority.eventStart(item);
+  const due = Date.parse(getTaskPlan(item).due);
+  const advanced = operationStatuses.has(item.rawStatus || item.status);
+  if (sale.stage === "desfecho_a_apurar" || (open && start <= now))
+    return advanced ? "Apurar execução e sinal" : "Apurar desfecho antes de contatar";
+  if (!open) return "";
+  if (advanced || sale.flags.includes("sinal_em_conferencia")) return "Conferir sinal antes de cobrar";
+  if (due >= start) return "Antecipar retorno antes do evento";
+  if (start <= now + 7*864e5) return "Até 7 dias · conferir agenda e entrega";
+  return "";
+}
+
 function getPipelineQuickFilterDefinitions() {
   const today = startOfDay(new Date());
   const next7Days = addDays(today, 7);
   const definitions = [
+    { id:"reviewPortfolio", label:"Revisar carteira", matches:item=>Boolean(portfolioReview(item)) && (state.workspaceMode!=="sales" || Boolean(getSalesFunnelStateForItem(item))) },
     { id:"overduePlan", label:"Prazo vencido", matches:item=>item.stage!=="desfecho_pendente"&&["lead_recebido","proposta_pronta","proposta_enviada","negociacao"].includes(item.status)&&getTaskPlan(item).overdue },
     { id:"noPlan", label:"Sem próximo passo", matches:item=>item.stage!=="desfecho_pendente"&&["lead_recebido","proposta_pronta","proposta_enviada","negociacao"].includes(item.status)&&(!getOpportunityForItem(item)?.proxima_acao||!getTaskPlan(item).due) },
     { id:"validityRisk", label:"Validade em risco", matches:item=>Boolean(CommercialPriority.validity(item)) },
@@ -10801,7 +10823,7 @@ function getPipelineQuickFilterDefinitions() {
     },
   ];
   if (state.workspaceMode === "sales") {
-    const salesFilters = new Set(["all", "lead_recebido", "proposta_enviada", "negociacao", "urgent", "highScore", "noProposal", "approved", "awaitingSignal", "agency", "company", "overduePlan", "noPlan", "validityRisk"]);
+    const salesFilters = new Set(["all", "lead_recebido", "proposta_enviada", "negociacao", "urgent", "highScore", "noProposal", "approved", "awaitingSignal", "agency", "company", "reviewPortfolio", "overduePlan", "noPlan", "validityRisk"]);
     return definitions.filter((filter) => salesFilters.has(filter.id));
   }
   return definitions;
@@ -10810,6 +10832,7 @@ function getPipelineQuickFilterDefinitions() {
 function getFilteredPipelineItems(items = getPipelineItems()) {
   items = items.filter((item) => FunnelView.matches(item, fields.pipelineSearchInput?.value || ""));
   const activeFilter = state.activePipelineFilter || "all";
+  if (["reviewPortfolio","overduePlan","noPlan","validityRisk"].includes(activeFilter)) items=getSalesFunnelItems(items);
   if (activeFilter === "sales:negotiation") return getSalesFunnelItems(items).filter(item=>getSalesFunnelStateForItem(item)?.id==="negotiating");
   if (activeFilter.startsWith("sales:")) return getSalesFunnelItems(items).filter(item=>{const sale=getSalesFunnelStateForItem(item);return sale && (sale.id===activeFilter.slice(6)||sale.flags.includes(activeFilter.slice(6)));});
   const definition = getPipelineQuickFilterDefinitions().find((filter) => filter.id === activeFilter);
@@ -10823,6 +10846,7 @@ function getFilteredPipelineItems(items = getPipelineItems()) {
 
 function getActivePipelineFilterLabel() {
   const activeFilter = state.activePipelineFilter || "all";
+  if (["reviewPortfolio","overduePlan","noPlan","validityRisk"].includes(activeFilter)) items=getSalesFunnelItems(items);
   if (activeFilter === "sales:negotiation") return "Negociação e retornos";
   if (activeFilter.startsWith("sales:")) return CommercialStage.labels[activeFilter.slice(6)] || salesFunnelStages.find(stage=>stage.id === activeFilter.slice(6))?.label || "";
   if (activeFilter === "all") return "";
@@ -11858,10 +11882,10 @@ function openActionPlanDialog(kind, id) {
     if (!form.reportValidity()) return;
     const due = new Date(form.elements.due.value);
     if (Number.isNaN(due.getTime())) return;
-    if (due.getTime() > CommercialPriority.eventStart(item) && !operationStatuses.has(item.status)) {
+    if (due.getTime() >= CommercialPriority.eventStart(item) && !operationStatuses.has(item.status)) {
       const error = form.querySelector(".action-plan-error");
       error.hidden = false;
-      error.textContent = "Agende o retorno até o início do evento.";
+      error.textContent = "Agende o retorno antes do início do evento ou confira o desfecho.";
       return;
     }
     const submit = form.querySelector('[type="submit"]');
