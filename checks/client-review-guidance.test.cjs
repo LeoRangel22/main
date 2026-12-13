@@ -147,6 +147,11 @@ test('pipeline preserves explicit unknown briefing separately from legacy calcul
   const row=c.getPipelineItems()[0]; assert.equal(row.duration,1); assert.equal(row.guests,1);
   assert.equal(row.briefingDuration,null); assert.equal(row.briefingGuests,null);
 });
+test('pipeline keeps unresolved dashboard evidence visible for review',()=>{
+  const c=pipelineContext([{id:'pending',status:'confirmado',dashboardEvidencePending:true,snapshot:{}}]);
+  const row=c.getPipelineItems()[0]; assert.equal(row.dashboardEvidencePending,true);
+  assert.ok(require('../commercial-rules.js').CommercialStage.of({status:'confirmado',dashboardEvidencePending:row.dashboardEvidencePending}).flags.includes('a_conferir'));
+});
 test('pipeline display preserves explicit choices instead of older snapshot',()=>{
   const c=pipelineContext([{id:'one',duracao:3,convidados:25,snapshot:{event:{duration:1},client:{guests:1}}}]);
   const row=c.getPipelineItems()[0]; assert.equal(row.briefingDuration,3); assert.equal(row.briefingGuests,25);
