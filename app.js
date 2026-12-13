@@ -10341,7 +10341,7 @@ function getLeadAgeInfo(item) {
   const elapsed = Date.now() - created.getTime();
   if (!Number.isFinite(elapsed) || elapsed < 0) return null;
   const hours = Math.floor(elapsed / 36e5);
-  const label = hours < 1 ? "Recebido há menos de 1h" : `Recebido há ${hours}h`;
+  const label = hours < 1 ? "Recebido há menos de 1h" : `Recebido há ${hours >= 48 ? Math.floor(hours/24)+" dias" : hours+"h"}`;
   const level = hours >= 48 ? "critical" : hours >= 24 ? "danger" : hours >= 12 ? "warning" : "fresh";
   return { label, level };
 }
@@ -10358,7 +10358,7 @@ function getProposalFollowUpInfo(item) {
   if (hours < 24) return null;
   const viewed = state.proposalViews.some((view) => view.proposta_id === item.id);
   const level = hours >= 72 ? "critical" : hours >= 48 ? "danger" : "warning";
-  const label = `Sem retorno há ${hours}h`;
+  const label = `Sem retorno há ${hours >= 48 ? Math.floor(hours/24)+" dias" : hours+"h"}`;
   const actionLabel = hours >= 72 ? "Retomar contato agora" : hours >= 48 ? "Retomar contato hoje" : "Checar retorno hoje";
   const note = !viewed ? "Sem visualização registrada. Confirme se o cliente recebeu o link antes de reenviar." :
     hours >= 72
@@ -11867,6 +11867,12 @@ function openActionPlanDialog(kind, id) {
     if (!form.reportValidity()) return;
     const due = new Date(form.elements.due.value);
     if (Number.isNaN(due.getTime())) return;
+    if (due.getTime() > CommercialPriority.eventStart(item) && !operationStatuses.has(item.status)) {
+      const error = form.querySelector(".action-plan-error");
+      error.hidden = false;
+      error.textContent = "Agende o retorno até o início do evento.";
+      return;
+    }
     const submit = form.querySelector('[type="submit"]');
     submit.disabled = true;
     const auth = await ensureTeamSessionForWrite("salvar o plano comercial");
@@ -11984,14 +11990,15 @@ async function resolveActionTask(button, sourceLabel = "Prioridade agora") {
   }
 }
 
-function renderActionTasks(items = getPipelineItems()) {
+function renderActionTasks(items = getPipelineItems(), limit = 8) {
+  const others = task => task.otherReasons?.length ? `<details><summary>Outros motivos</summary>${task.otherReasons.map(reason=>`<p>${escapeHtml(reason)}</p>`).join("")}</details>` : "";
   if (!nodes.actionList) return;
   const tasks = getActionTasks(items);
   if (nodes.actionCenterMeta) {
     const criticalCount = tasks.filter((task) => task.priority >= 90).length;
     const commercialCount = tasks.filter((task) => ["Comercial", "Venda"].includes(getActionTrack(task))).length;
     const operationCount = tasks.filter((task) => ["Operação", "Agenda", "Financeiro"].includes(getActionTrack(task))).length;
-    nodes.actionCenterMeta.textContent = `${tasks.length} no radar · ${criticalCount} agora · ${commercialCount} venda · ${operationCount} operação`;
+    nodes.actionCenterMeta.textContent = `${Math.min(limit,tasks.length)} de ${tasks.length} no radar · ${criticalCount} agora · ${commercialCount} venda · ${operationCount} operação`;
   }
   if (!tasks.length) {
     nodes.actionList.innerHTML = `<p>Nenhuma ação crítica agora. O funil está limpo para novos contatos e retornos pendentes.</p>`;
@@ -12036,14 +12043,14 @@ function renderActionTasks(items = getPipelineItems()) {
           ${topActionButton}
         </div>
         <p class="action-priority-reasons" title="${escapeHtml((topTask.reasons || [topTask.note]).join(" "))}">Por que agora: ${escapeHtml((topTask.reasons || [topTask.note]).join(" "))}</p>
-        ${renderTaskPlan(topTask)}
+        ${renderTaskPlan(topTask)}${others(topTask)}
         <ol class="action-focus-steps">${topSteps}</ol>
       </div>
     </article>
     <div class="action-track-summary">${groupedLine}</div>
-    ${tasks.length > 1 ? `<details class="action-backlog"><summary><span>Outras ações no radar</span><strong>${tasks.length - 1}</strong></summary><div class="action-backlog-grid">` : ""}
+    ${tasks.length > 1 ? `<details class="action-backlog"><summary><span>Outras ações no radar</span><strong>${Math.min(tasks.length,limit) - 1}</strong></summary><div class="action-backlog-grid">` : ""}
     ${tasks
-    .slice(1)
+    .slice(1,limit)
     .map((task) => {
       const item = task.item;
       const actionButton = renderActionResolutionButton(task, { compact: true });
@@ -12066,7 +12073,7 @@ function renderActionTasks(items = getPipelineItems()) {
             <small>${escapeHtml(task.meta)}</small>
             ${task.sla ? `<small class="action-task-sla sla-${escapeHtml(task.sla.level)}">${escapeHtml(task.sla.label)}</small>` : ""}
             <p>${escapeHtml(task.note)}</p>
-            ${renderTaskPlan(task)}
+            ${renderTaskPlan(task)}${others(task)}
             <small class="action-priority-reasons">${escapeHtml((task.reasons || []).slice(1).join(" "))}</small>
           </div>
           ${clientChangeBlock}
@@ -12079,7 +12086,12 @@ function renderActionTasks(items = getPipelineItems()) {
     })
     .join("")}
     ${tasks.length > 1 ? `</div></details>` : ""}
+    ${tasks.length>limit ? '<button type="button" data-more-tasks>Mostrar mais ações</button>' : ""}
   `;
+  nodes.actionList.querySelector("[data-more-tasks]")?.addEventListener("click",()=>{
+    renderActionTasks(items,limit+8);
+    nodes.actionList.querySelector(".action-backlog").open=true;
+  });
 }
 
 async function openNextPriorityItem() {
