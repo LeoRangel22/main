@@ -12211,7 +12211,7 @@ function getCommercialCalendarEntries(items) {
     const duration = Number(item.duration);
     const start = validDate && validTime ? day + (Number(time[1])*60+Number(time[2]))*60000 : null;
     const end = start !== null && Number.isFinite(duration) && duration > 0 ? start + duration*3600000 : null;
-    const sale = CommercialStage.of(item);
+    const sale = getSalesFunnelStateForItem(item) || CommercialStage.of(item);
     const closed = sale.stage === "ganha";
     return {...item, commercialStage:sale.id, review:sale.flags.includes("a_conferir"), calendarDate:validDate ? item.date : "", start, end, closed};
   }).sort((a,b)=>(a.calendarDate || "9999").localeCompare(b.calendarDate || "9999") || (a.start ?? Infinity)-(b.start ?? Infinity) || String(a.id).localeCompare(String(b.id)));
