@@ -10213,12 +10213,14 @@ function isApprovedAwaitingSignal(item) {
 }
 
 function getSalesFunnelStateForItem(item) {
+  if(getSalesFunnelStateForItem.renderCache?.has(item)) return getSalesFunnelStateForItem.renderCache.get(item);
   const current = typeof eventOps !== "undefined" && state.session?.user?.id && eventOps.loadedFor === state.session.user.id &&
     !eventOps.error && !eventOps.loading && (QA_MODE || (!commercialRefreshError && commercialClient === state.supabase));
   const messages = current && item.opportunityId ? getOpsConversationMessages(item) : [];
   const conversation=messages.some(m=>["inbound","outbound"].includes(m.direction)) ? getConversationWait(messages) : null;
-  const expired=CommercialPriority.validity(item)?.commercialExpired;
-  return getSalesFunnelState(expired ? {...item,expired} : item,conversation);
+  const result=getSalesFunnelState(item,conversation);
+  getSalesFunnelStateForItem.renderCache?.set(item,result);
+  return result;
 }
 
 function getSalesFunnelItems(items) {
@@ -13074,11 +13076,20 @@ function renderPipelineStage(stage, items) {
   `;
 }
 
-function renderPipeline() {
-  if (typeof renderOperationWorkspace === "function") renderOperationWorkspace();
-  renderCommercialDiagnostics();
-  if (typeof renderEventOperations === "function") renderEventOperations();
-  if (typeof renderEventOfferBuilder === "function") renderEventOfferBuilder();
+// Scoped to one synchronous render. Never reuse a stage across refreshes or sessions.
+function renderPipeline(searchOnly=false) {
+  const previous=getSalesFunnelStateForItem.renderCache;
+  getSalesFunnelStateForItem.renderCache=new WeakMap();
+  try { renderPipelineFrame(searchOnly===true); }
+  finally { getSalesFunnelStateForItem.renderCache=previous; }
+}
+function renderPipelineFrame(searchOnly) {
+  if(!searchOnly){
+    if (typeof renderOperationWorkspace === "function") renderOperationWorkspace();
+    renderCommercialDiagnostics();
+    if (typeof renderEventOperations === "function") renderEventOperations();
+    if (typeof renderEventOfferBuilder === "function") renderEventOfferBuilder();
+  }
   if (!nodes.pipelineBoard) {
     renderPipelineMetrics(getPipelineItems());
     return;
@@ -13107,11 +13118,13 @@ function renderPipeline() {
 
   const items = getPipelineItems();
   const filteredItems = getFilteredPipelineItems(items);
-  renderPipelineQuickFilters(items);
-  renderPipelineMetrics(items);
-  renderFinanceCommandPanel(items);
-  renderOperationsAgenda(items);
-  renderAvailabilityAlert();
+  if (!searchOnly) {
+    renderPipelineQuickFilters(items);
+    renderPipelineMetrics(items);
+    renderFinanceCommandPanel(items);
+    renderOperationsAgenda(items);
+    renderAvailabilityAlert();
+  }
 
   const allRows = [
     { id: "commercial", title: "Comercial", stages: salesFunnelStages.map((stage) => ({id:"sales_"+stage.id,row:"commercial",title:stage.label,description:stage.action,salesState:stage.id,legacyStage:({lead:"lead_recebido",preparation:"proposta_pronta",waiting:"proposta_enviada",negotiating:"negociacao"})[stage.id]||null,statuses:[]})) },
@@ -17522,12 +17535,12 @@ function bindEvents() {
   });
   fields.pipelineSearchInput?.addEventListener("input", () => {
     const started = performance.now();
-    renderPipeline();
+    renderPipeline(true);
     requestAnimationFrame(() => EventPerformance.measure("search",started,state.opportunities.length,innerWidth,performance.now()));
   });
   nodes.pipelineSearchClear?.addEventListener("click", () => {
     fields.pipelineSearchInput.value = "";
-    renderPipeline();
+    renderPipeline(true);
     fields.pipelineSearchInput.focus();
   });
   fields.globalSearchInput?.addEventListener("input", () => {

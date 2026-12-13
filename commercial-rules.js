@@ -1,6 +1,7 @@
 /* Pure priority helpers can also be exercised outside the browser. */
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.CommercialPriority=api;})(typeof globalThis!=='undefined'?globalThis:this,function(){
-  function today(now=new Date()) { const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);const get=type=>parts.find(p=>p.type===type).value;return `${get('year')}-${get('month')}-${get('day')}`; }
+  const rioDate=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'});
+  function today(now=new Date()) { const parts=rioDate.formatToParts(now);const get=type=>parts.find(p=>p.type===type).value;return `${get('year')}-${get('month')}-${get('day')}`; }
   function validity(item,now=Date.now()) {
     if(item.kind!=='proposal'||item.isDraft||item.publicationStatus==='draft'||item.isCurrentVersion===false||item.auditedSignal||item.approvedException||item.clientResponse||!['proposta_enviada','negociacao'].includes(item.rawStatus||item.status)||(item.date&&item.date<today(new Date(now))))return null;
     const days=Number(String(item.snapshot?.event?.validity||'').match(/^\s*(\d+)\s*(?:dia|day)/i)?.[1]);
@@ -511,10 +512,11 @@ function getTaskPlan(item) {
     const date = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
     return date.toISOString().slice(0, 10) === value ? value : "";
   }
+  const receivedDate=new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
   function receivedDay(value) {
     const timestamp = Date.parse(value || "");
     if (!Number.isFinite(timestamp)) return "";
-    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(timestamp);
+    const parts = receivedDate.formatToParts(timestamp);
     const part = type => parts.find(p => p.type === type).value;
     return `${part("year")}-${part("month")}-${part("day")}`;
   }
