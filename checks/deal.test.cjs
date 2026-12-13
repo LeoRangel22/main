@@ -34,3 +34,11 @@ test('sector review checks version, proof, owner, due and blocks separately',()=
  assert.deepEqual(d.handoff([t],2),[]);
  assert.deepEqual(d.handoff([{...t,source_version:1},{...t,completed_by:null},{...t,responsible_name:''},{...t,status:'blocked'},{...t,status:'open',due_at:'2020-01-01'}],2).map(r=>r.reason),['Revisar versão','Conclusão pendente','Sem responsável','Impedimento','Prazo vencido']);
 });
+test('forecast excludes past events and avoids estimating without ten dated outcomes',()=>{
+ const history=Array.from({length:10},(_,i)=>({id:'q'+i,stage:i<3?'ganha':'perdida',entered:{enviada:'2026-01-05'},won:'2026-01-20',lost:'2026-01-25'}));
+ const open={id:'open',stage:'enviada',total:1000,date:'2027-01-01'};
+ const now=Date.parse('2026-12-13');
+ assert.equal(d.forecast([...history.slice(0,9),open],now).months[0].unrated,1);
+ const f=d.forecast([...history,open,open,{...open,id:'old',date:'2025-01-01'}],now);
+ assert.equal(f.months.length,1);assert.equal(f.months[0].expected,300);
+});

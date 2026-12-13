@@ -76,25 +76,58 @@ const EventDeal = (() => {
     };
     return tasks.map(t=>({sector:t.sector,reason:severity(t)})).filter(r=>r.reason);
   }
-  return {cadence,record,margin,cohorts,handoff};
+  function forecast(rows,now=Date.now()) {
+    const stages=['enviada','negociacao','aprovada'];
+    const samples=new Map(stages.map(key=>[key,{wins:0,total:0}]));
+    const months=new Map(),seen=new Set();
+    const today=new Date(now-10800000).toISOString().slice(0,10);
+    const unique=rows.filter(r=>r.id && !seen.has(r.id) && seen.add(r.id) && !/\b(teste[s]?|duplicad[ao]s?)\b/i.test(r.reason||''));
+    for(const r of unique) {
+      if(!['ganha','perdida','sem_retorno'].includes(r.stage))continue;
+      const end=Date.parse(r.stage==='ganha'?r.won:r.lost);
+      if(!Number.isFinite(end)||end>now)continue;
+      for(const key of stages){
+        const t=Date.parse(r.entered?.[key]);
+        if(!Number.isFinite(t)||t>end||t>now-30*864e5)continue;
+        const s=samples.get(key);s.total++;if(r.stage==='ganha'&&end<=t+30*864e5)s.wins++;
+      }
+    }
+    for(const r of unique) {
+      if(!samples.has(r.stage)||r.date && r.date<today || r.started) continue;
+      const key=r.date?.slice(0,7)||'Sem data';
+      const m=months.get(key)||{key,amount:0,expected:0,unrated:0,ids:[]};
+      const s=samples.get(r.stage);
+      m.ids.push(r.id);
+      m.amount+=Number(r.total)||0;
+      if(s.total<10 || !(r.total>0))m.unrated++;
+      else m.expected+=Number(r.total)*s.wins/s.total;
+      months.set(key,m);
+    }
+    return {months:[...months.values()].sort((a,b)=>a.key.localeCompare(b.key)),samples};
+  }
+  return {cadence,record,margin,cohorts,handoff,forecast};
 })();
 if(typeof module==='object') module.exports=EventDeal;
 
-function openMarginStudy() {
+function openMarginStudy(saved=null) {
   if(!isFinanceSession())return;
   const dialog=document.createElement('dialog');
   dialog.className='action-plan-dialog';
   const totals=getQuoteTotals();
-  const revenue=Math.round((totals.total-totals.serviceFee)*100)/100;
+  const revenue=Math.round((saved?Number(saved.total)-Number(saved.taxa_servico):totals.total-totals.serviceFee)*100)/100;
+  const guests=saved?Number(saved.convidados):getGuestCount();
+  const client=state.supabase,actor=state.session?.user?.id;
+  const current=()=>dialog.open && state.supabase===client && state.session?.user?.id===actor && isFinanceSession();
   const labels={tax:'Deduções (%)',food:'Insumos por pessoa (R$)',crew:'Equipe total (R$)',extras:'Outros custos (R$)',hourly:'Salão por hora (R$)',hours:'Horas ocupadas',share:'Fração ocupada (%)',hall:'Margem do salão (%)',floor:'Piso (%)',target:'Meta (%)'};
   dialog.innerHTML=`<form method="dialog" class="action-plan-form">
-    <h2>Margem do evento</h2><p>${getGuestCount()} pessoas · ${escapeHtml(formatMoney(revenue))} sem serviço. Simulação privada e temporária. A alçada de envio permanece vigente.</p>
+    <h2>Margem do evento</h2><p>${guests} pessoas · ${escapeHtml(formatMoney(revenue))} sem serviço. ${saved?'Proposta salva · revisão '+Number(saved.revision)+'. Alterações ainda no editor não entram.':'Simulação privada e temporária.'} A alçada de envio permanece vigente.</p>
     <div class="deal-grid">${Object.entries(labels).map(([name,label])=>`<label>${label}<input name="${name}" type="number" min="0" step="0.01" required ${label.includes('%')?'max="100"':''}></label>`).join('')}</div>
-    <output aria-live="polite"></output><button class="secondary" formnovalidate>Fechar</button></form>`;
+    <output aria-live="polite"></output>
+    ${saved?'<button type="button" disabled class="primary" data-save-study>Registrar parecer definitivo desta revisão</button><small role="status"></small>':''}<button class="secondary" formnovalidate>Fechar</button></form>`;
   const form=dialog.querySelector('form');
   const update=()=>{
     const inputs=Object.fromEntries(Object.keys(labels).map(k=>[k,form.elements[k].valueAsNumber]));
-    const result=EventDeal.margin({...inputs,revenue,guests:getGuestCount()});
+    const result=EventDeal.margin({...inputs,revenue,guests});
     form.querySelector('output').textContent=result ?
       `${result.band} · Contribuição ${formatMoney(result.contribution)} (${result.percent.toFixed(1)}%) · Margem deslocada ${formatMoney(result.displaced)} · Resultado incremental ${formatMoney(result.incremental)}`
       : 'Confira valores, piso e meta. Use zero apenas quando o custo for conhecido.';
@@ -102,9 +135,53 @@ function openMarginStudy() {
   dialog.addEventListener('input',update);
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
   document.body.append(dialog);update();dialog.showModal();
+  if(!saved)return;
+  const button=form.querySelector('[data-save-study]'),status=form.querySelector('[role=status]');
+  const request=async assumptions=>{
+    button.disabled=true;
+    status.textContent='Consultando a versão salva…';
+    try {
+      const {data,error}=await client.rpc('event_quote_margin',{target_proposal:saved.id,expected_revision:saved.revision,assumptions});
+      if(!current()){dialog.close();return;}
+      if(error || !data)throw Error();
+      if(data.assumptions){
+        for(const key of Object.keys(labels)){
+          form.elements[key].value=data.assumptions[key];
+          form.elements[key].readOnly=true;
+        }
+        update();
+        button.hidden=true;
+        status.textContent='Parecer registrado · '+formatSavedAt(data.reviewed_at)+' · '+data.band;
+      } else {
+        status.textContent='Preencha todos os custos e revise antes de registrar. O parecer desta revisão não poderá ser substituído.';
+        button.disabled=false;
+      }
+    }catch{
+      if(current())status.textContent='Parecer indisponível ou gravação incerta. Feche e consulte novamente antes de registrar.';
+    }
+  };
+  button.onclick=()=>{
+    if(!current()||!form.reportValidity())return;
+    const inputs=Object.fromEntries(Object.keys(labels).map(k=>[k,form.elements[k].valueAsNumber]));
+    if(!EventDeal.margin({...inputs,revenue,guests}))return;
+    request(inputs);
+  };
+  request(null);
 }
 if(typeof document!=='undefined') document.addEventListener('click',e=>{
   if(e.target.closest('[data-margin-study]')) openMarginStudy();
+  const trigger=e.target.closest('[data-saved-study]');
+  if(!trigger)return;
+  const saved=getActiveProposal();
+  if(!saved || saved.id!==trigger.dataset.savedStudy || !saved.revision || QA_MODE)return;
+  if(isFinanceSession())return openMarginStudy(saved);
+  const client=state.supabase, actor=state.session?.user?.id;
+  trigger.disabled=true;
+  Promise.resolve(client.rpc('event_quote_margin',{target_proposal:saved.id,expected_revision:saved.revision,assumptions:null}))
+    .then(({data,error})=>{
+      if(!trigger.isConnected || state.supabase!==client || state.session?.user?.id!==actor)return;
+      trigger.textContent=error||!data?'Parecer indisponível':'Revisão '+Number(saved.revision)+' · '+data.band;
+    }).catch(()=>{trigger.textContent='Consulte novamente';}).finally(()=>{trigger.disabled=false;});
 });
 function renderDealComparison(previous,totals) {
   if (!previous || !getSelectedItems().length) return "";
@@ -139,4 +216,20 @@ function renderSectorReview(data) {
   const issues=EventDeal.handoff(data.tasks,data.handoff?.version);
   if(!issues.length)return '';
   return `<details class="ec-panel" open><summary>${issues.length} tarefas para revisar por setor</summary><ul>${issues.map(i=>`<li>${escapeHtml(operationalSectorLabel(i.sector))} · ${escapeHtml(i.reason)}</li>`).join('')}</ul><small>A revisão não libera a execução.</small></details>`;
+}
+
+function renderEventForecast(items) {
+  const opportunities=new Map(state.opportunities.map(row=>[row.id,row]));
+  const data=EventDeal.forecast(getSalesFunnelItems(items).map(i=>{
+    const row=opportunities.get(i.opportunityId);
+    const moves=Array.isArray(i.snapshot?.commercialHistory)?i.snapshot.commercialHistory:[];
+    const negotiation=moves.filter(e=>e?.type==='etapa' && e.toStatus==='negociacao' && Date.parse(e.at)>=Date.parse(i.sentAt)).map(e=>e.at).sort()[0];
+    return {id:row?.id,reason:row?.motivo_perda,stage:getSalesFunnelStateForItem(i)?.stage||CommercialStage.of(i).stage,
+      won:row?.ganho_em,lost:row?.perdido_em,date:i.date,total:i.total,started:CommercialPriority.eventStart(i)<=Date.now(),
+      entered:{enviada:i.sentAt,negociacao:negotiation,aprovada:i.clientResponse==='confirmar'?i.clientResponseAt:null}};
+  }));
+  return `<details class="ec-panel"><summary>Projeção por mês do evento</summary>
+   <p>Propostas enviadas, em negociação e aprovadas. Estimativa baseada em ganhos em até 30 dias entre casos encerrados com datas verificáveis. Mínimo de 10 exemplos por etapa. Amostra sujeita a viés de encerramento.</p>
+   <p>${[...data.samples].map(([key,s])=>escapeHtml(key)+' · '+s.wins+'/'+s.total).join(' | ')}</p>
+   ${data.months.map(m=>`<details><summary>${escapeHtml(m.key)} · ${formatMoney(m.amount)} em aberto · ${m.unrated?m.unrated+' sem base para projeção':'estimativa '+formatMoney(m.expected)}</summary><ul>${m.ids.map(id=>`<li>${escapeHtml(id)}</li>`).join('')}</ul></details>`).join('')||'Sem propostas abertas neste recorte.'}</details>`;
 }

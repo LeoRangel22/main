@@ -8066,6 +8066,7 @@ function renderSendReview() {
       <small>${escapeHtml(note)}</small>
     </div>
     ${typeof renderDealComparison==="function"?renderDealComparison(getActiveProposal(),totals):""}
+    ${!QA_MODE && getActiveProposal()?.revision ? `<button type="button" class="secondary" data-saved-study="${escapeHtml(getActiveProposal().id)}">Margem da revisão salva · ${Number(getActiveProposal().revision)}</button>` : ""}
     ${channelActionButtons}
     ${isFinanceSession() && totals.total>0 ? '<button type="button" class="secondary" data-margin-study>Simular margem</button>' : ""}
     <div class="review-command-center is-${escapeHtml(guide.tone)}">
@@ -10072,6 +10073,7 @@ function renderDashboardReports(items = getPipelineItems()) {
     </div>
     ${renderCommercialLearning(learning)}
     ${typeof renderEventCohorts==="function"?renderEventCohorts(items):""}
+    ${typeof renderEventForecast==="function"?renderEventForecast(items):""}
     <div class="report-list">
       ${reportItems.length ? reportItems.slice(0, 14).map(renderReportItem).join("") : `<p>Nenhum item neste relatório.</p>`}
     </div>
