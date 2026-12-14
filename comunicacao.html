@@ -5,14 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Comunicação | Embaixada Carioca</title>
     <link rel="stylesheet" href="./styles.css?v=20261018-synergy&amp;h=57c1dbd312a8648f" />
+    <link rel="stylesheet" href="./tokens.css?v=1&amp;h=7d59090effb001d7" />
     <script defer src="./vendor/supabase.js"></script>
   <script defer src="./analytics.js?v=20261018-synergy&amp;h=0ad4d90cb1097a99"></script>
   <script defer src="./event-data.js?v=20261007-commercial-v1&amp;h=46df1ed6406a9e1a"></script>
 <script defer src="./event-performance.js?v=20261007-commercial-v1&amp;h=df836a59217839f7"></script>
-<script defer src="./commercial-rules.js?v=20261015-approval-closure&amp;h=d1e7e295f75cf117"></script>
+<script defer src="./commercial-rules.js?v=20261015-approval-closure&amp;h=e4d2eab6be684fdf"></script>
 <script defer src="./commercial-dashboard.js?v=20261007-commercial-v1&amp;h=8e2acaaea52ec699"></script>
 <script defer src="./remote-approval-ui.js?v=20261018-synergy&amp;h=716c3d2da0414ea1"></script>
-  <script defer src="./app.js?v=20261018-synergy&amp;h=aa9de90312486f9b"></script>
+  <script defer src="./event-deal.js?v=1&amp;h=2c1a7ffa2d62a275"></script>
+  <script defer src="./app.js?v=20261018-synergy&amp;h=3709bd0ef6670c70"></script>
   </head>
   <body class="auth-locked" data-page="comunicacao">
     <div class="app-shell">
@@ -35,14 +37,10 @@
               <div class="team-access">
                 <div class="team-auth team-primary">
                   <p>Entre com um e-mail autorizado para editar os textos enviados aos clientes.</p>
-                  <div class="authorized-shortcuts" aria-label="E-mails autorizados">
-                    <button class="secondary" type="button" data-team-email="eventos@embaixadacarioca.com.br">eventos@</button>
-                    <button class="secondary" type="button" data-team-email="financeiro@embaixadacarioca.com.br">financeiro@</button>
-                    <button class="secondary" type="button" data-team-email="leorangel@gmail.com">leorangel@</button>
-                  </div>
+
                   <label>
                     E-mail da equipe
-                    <input id="loginEmail" type="email" value="eventos@embaixadacarioca.com.br" autocomplete="email" />
+                    <input id="loginEmail" type="email" placeholder="Seu e-mail de acesso" autocomplete="email" />
                   </label>
                   <label>
                     Senha
