@@ -6,7 +6,7 @@ async function setup(page){
   const template=structuredClone(state.proposals.find(p=>p.id==='qa-proposal-sem-resposta'));
   const make=(id,changes={})=>({...structuredClone(template),id,oportunidade_id:id,solicitacao_id:null,cliente_nome:`Fixture ${id}`,data_evento:'2099-11-04',status:'negociacao',is_current:true,publication_status:'sent',versao:1,sent_at:null,cliente_resposta:null,cliente_resposta_em:null,cliente_solicitacao:null,snapshot:{...structuredClone(template.snapshot),clienteResposta:null,pagamentoSinal:null,pagamentoRestante:null},...changes});
   state.proposals=[make('approved',{cliente_resposta:'confirmar',cliente_resposta_em:'2026-02-03T12:00Z'}),make('change',{cliente_resposta:'alteracao'}),make('waiting',{status:'proposta_enviada',sent_at:'2026-01-01T12:00:00Z'}),make('unsent',{status:'proposta_enviada'}),make('ready',{status:'proposta_pronta',publication_status:'ready'}),make('proof',{status:'confirmado',snapshot:{...structuredClone(template.snapshot),pagamentoSinal:{valor:500,validacaoPendente:true},pagamentoRestante:null}})];
-  state.quoteRequests=[];state.opportunities=[];eventOps.messages=[];eventOps.loadedFor=state.session.user.id;eventOps.error='';eventOps.loading=null;state.activePipelineFilter='all';renderPipeline();
+  state.quoteRequests=[];state.opportunities=state.proposals.map(p=>({id:p.oportunidade_id,metadata:{}}));eventOps.messages=[];eventOps.loadedFor=state.session.user.id;eventOps.error='';eventOps.loading=null;state.activePipelineFilter='all';renderPipeline();
  });
 }
 test('sales overview separates approval, revision, recorded send and unverified send',async({page})=>{
@@ -52,6 +52,16 @@ for(const width of [390,1440])test('moving a sent proposal to negotiation follow
  await control.locator('summary').click();
  page.once('dialog',d=>d.accept('Cliente pediu revisão'));
  await control.locator('select').selectOption('negociacao');
+ const form=page.locator('.action-plan-form');
+ await expect(form).toBeVisible();
+ await form.locator('[type=submit]').click();
+ await expect(metric).toHaveText(String(original));
+ await form.locator('[name=owner]').selectOption({index:1});
+ for(const [key,value] of Object.entries({seller:'Vendedor QA',decisor:'Cliente QA',role:'Diretoria',channel:'Telefone',objection:'Preço',action:'Rever preço',due:'2099-11-01T10:00',decision:'2099-11-03'}))
+   await form.locator('[name='+key+']').fill(value);
+ await form.locator('[type=submit]').click();
+ await expect(form).toHaveCount(0);
+ expect(await page.evaluate(()=>state.opportunities.find(o=>o.id==='waiting').metadata.negotiation.channel)).toBe('Telefone');
  const card=page.locator('[data-view-stage="sales_negotiating"] '+id);
  await expect(card).toBeVisible();
  await expect(card.locator('[data-sales-state="negotiating"]')).toHaveText('Em negociação');
@@ -65,4 +75,22 @@ for(const width of [390,1440])test('moving a sent proposal to negotiation follow
  const after=await page.evaluate(()=>{const p=state.proposals.find(r=>r.id==='waiting');return {sent:p.sent_at,price:p.total,status:p.status,reply:p.cliente_resposta,deposit:p.snapshot.pagamentoSinal};});
  expect(after).toEqual({...before,status:'negociacao',reply:null,deposit:null});
  await expectNoHorizontalOverflow(page);
+});
+test('cancel and concurrent revision leave the opportunity and proposal untouched',async({page})=>{
+ await setup(page);
+ const start=()=>page.evaluate(()=>updateProposalStatus('waiting','negociacao',null,{reason:'QA'}));
+ const read=()=>page.evaluate(()=>[state.proposals.find(p=>p.id==='waiting').status,state.opportunities.find(o=>o.id==='waiting')]);
+ const before=await read();
+ await start();
+ const form=page.locator('.action-plan-form');
+ await form.locator('[data-close-plan]').click();
+ expect(await read()).toEqual(before);
+ await start();
+ await form.locator('[name=owner]').selectOption({index:1});
+ for(const [key,value] of Object.entries({seller:'QA',decisor:'Pessoa',role:'Compras',channel:'Email',objection:'Nenhuma',action:'Ligar',due:'2099-11-01T10:00',decision:'2099-11-03'}))
+   await form.locator('[name='+key+']').fill(value);
+ await page.evaluate(()=>state.proposals.find(p=>p.id==='waiting').revision=99);
+ await form.locator('[type=submit]').click();
+ await expect(form.locator('[role=alert]')).toContainText('proposta mudou');
+ expect(await read()).toEqual(before);
 });

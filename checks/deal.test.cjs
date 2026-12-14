@@ -5,8 +5,11 @@ test('negotiation pauses for reply, respects weekend, event and manual commitmen
  assert.match(d.cadence({...i,date:'2026-12-12'}, {},s,now),/Escalar/);
  assert.match(d.cadence(i,{ultima_resposta_cliente_em:'2026-12-12T12:00Z'},s,now),/pausada/);
  assert.match(d.cadence(i,{metadata:{next_action_source:'manual'}},s,now),/Preserve/);
- const f={elements:Object.fromEntries(['seller','action','decisor','decision','objection','agreement'].map(k=>[k,{value:k}]))};
+ const f={elements:Object.fromEntries(['role','channel','seller','action','decisor','decision','objection','agreement'].map(k=>[k,{value:k}]))};
  const a=d.record(f,{},true);assert.equal(d.record(f,a,false).history.length,1);
+ for(const key of ['role','channel','objection']) {
+   assert.equal(d.complete({...a,[key]:' '}),false);
+ }
  f.elements.decisor.value=' ';assert.throws(()=>d.record(f,a,true));
 });
 test('finance · section 7.7 with and without exclusivity charge, missing and invalid costs',()=>{
