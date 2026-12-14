@@ -133,3 +133,18 @@ test('deposit receipt form stays open on language change without submission',asy
  await page.locator('[data-proposal-lang="en"]').click();await expect(page.locator('#publicLaterProofForm')).toBeVisible();
  expect(audit.calls.filter(c=>['respond_public_proposal_v2','submit_public_signal_proof'].includes(c.name))).toHaveLength(0);clean(audit);
 });
+test('a delayed step transition cannot steal focus from the notes field',async({page})=>{
+ const audit=await isolateJourney(page);
+ await page.goto('/formulario.html?lang=pt');
+ await page.locator('#formPersonalizeNav').click();
+ await page.evaluate(async()=>{
+   const next=document.querySelector('#recommendationStep [data-form-next]');
+   next.focus();next.click();
+   document.querySelector('#requestNotes').focus();
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ });
+ await expect(page.locator('#requestNotes')).toBeFocused({timeout:1000});
+ await page.keyboard.type('Preferencia QA');
+ await expect(page.locator('#requestNotes')).toHaveValue('Preferencia QA');
+ clean(audit);
+});

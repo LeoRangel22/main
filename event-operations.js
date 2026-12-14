@@ -395,7 +395,7 @@ function showOpsPlan(ids) {
   const items=getOpsWorkItems().filter((i)=>ids.includes(i.opportunityId));if(!items.length){showToast("Selecione oportunidades em aberto.");return;}
   opsDialog("Planejar oportunidades",`<p>Confira as ${items.length} oportunidades: ${escapeHtml(items.map((i)=>i.name).join(", "))}.</p><label>Responsável<select name="owner" required>${opsOwnerOptions()}</select></label><label>Próxima ação<input name="action" maxlength="120" required/></label><label>Prazo<input name="due" type="datetime-local" required/></label>`,"Salvar plano revisado",(f)=>{
     const due=new Date(f.elements.due.value);
-    if(items.some(item=>!operationStatuses.has(normalizeProposalStatus(item.status))&&due.getTime()>CommercialPriority.eventStart(item))) throw new Error("O retorno comercial deve ocorrer até o início dos eventos selecionados.");
+    if(items.some(item=>!operationStatuses.has(normalizeProposalStatus(item.status))&&due.getTime()>=CommercialPriority.eventStart(item))) throw new Error("O retorno comercial deve ocorrer antes do início dos eventos selecionados.");
     return eventOpsRpc("plan_event_opportunities",{opportunity_ids:items.map((i)=>i.opportunityId),owner_email:f.elements.owner.value,action_text:f.elements.action.value.trim(),due_at:due.toISOString()});
   });
 }

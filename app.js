@@ -3871,6 +3871,7 @@ function renderOperationalChecklist(proposal = getActiveProposal()) {
       <button class="secondary" type="button" data-operational-doc="checklist">Checklist do evento</button>
       <button class="secondary" type="button" data-operational-doc="summary">Copiar resumo</button>
     </div>
+    ${typeof renderSectorReview==="function"?renderSectorReview(handoffData):""}
     ${renderOperationalHandoffTasks(handoffData.tasks)}
     <details class="handoff-legacy-checklist">
       <summary>Controles adicionais da proposta</summary>
@@ -8002,7 +8003,7 @@ function renderSummary() {
 function renderSendReview() {
   if (!nodes.sendReviewPanel) return;
   const allItems = getProposalReviewItems();
-  const items = getProposalSendReviewItems(allItems);
+  const items = [...new Map(getProposalSendReviewItems(allItems).map(i=>[JSON.stringify([i.target,i.status,i.label,i.detail]),i])).values()];
   const summary = getProposalReviewSummary(items);
   const approved = isSendReviewApproved(allItems);
   const command = getSendReviewPrimaryCommand(summary, items, allItems);
@@ -8064,7 +8065,10 @@ function renderSendReview() {
       </div>
       <small>${escapeHtml(note)}</small>
     </div>
+    ${typeof renderDealComparison==="function"?renderDealComparison(getActiveProposal(),totals):""}
+    ${!QA_MODE && getActiveProposal()?.revision ? `<button type="button" class="secondary" data-saved-study="${escapeHtml(getActiveProposal().id)}">Margem da revisão salva · ${Number(getActiveProposal().revision)}</button>` : ""}
     ${channelActionButtons}
+    ${isFinanceSession() && totals.total>0 ? '<button type="button" class="secondary" data-margin-study>Simular margem</button>' : ""}
     <div class="review-command-center is-${escapeHtml(guide.tone)}">
       <div class="review-command-copy">
         <span>${escapeHtml(guide.eyebrow)}</span>
@@ -10068,6 +10072,8 @@ function renderDashboardReports(items = getPipelineItems()) {
       </article>
     </div>
     ${renderCommercialLearning(learning)}
+    ${typeof renderEventCohorts==="function"?renderEventCohorts(items):""}
+    ${typeof renderEventForecast==="function"?renderEventForecast(items):""}
     <div class="report-list">
       ${reportItems.length ? reportItems.slice(0, 14).map(renderReportItem).join("") : `<p>Nenhum item neste relatório.</p>`}
     </div>
@@ -10156,7 +10162,7 @@ function renderCommercialLearning(learning) {
       <div class="commercial-learning-kpis">
         <article><span>1ª resposta</span><strong>${escapeHtml(formatResponseTime(learning.averageResponseHours))}</strong><small>${learning.responseSamples} amostra(s)</small></article>
         <article><span>Conversão</span><strong>${learning.conversion}%</strong><small>propostas fechadas</small></article>
-        <article><span>Funil ponderado</span><strong>${escapeHtml(formatMoney(learning.weightedPipeline))}</strong><small>vendas em aberto × peso da etapa</small></article>
+        <article><span>Funil ponderado</span><strong>${escapeHtml(formatMoney(learning.weightedPipeline))}</strong><small>cenário com pesos fixos · sem calibração histórica</small></article>
         <article><span>Recompra</span><strong>${learning.repeatBuyers}</strong><small>clientes com 2+ eventos</small></article>
       </div>
       <div class="commercial-learning-breakdown">
@@ -10207,12 +10213,14 @@ function isApprovedAwaitingSignal(item) {
 }
 
 function getSalesFunnelStateForItem(item) {
+  if(getSalesFunnelStateForItem.renderCache?.has(item)) return getSalesFunnelStateForItem.renderCache.get(item);
   const current = typeof eventOps !== "undefined" && state.session?.user?.id && eventOps.loadedFor === state.session.user.id &&
     !eventOps.error && !eventOps.loading && (QA_MODE || (!commercialRefreshError && commercialClient === state.supabase));
   const messages = current && item.opportunityId ? getOpsConversationMessages(item) : [];
   const conversation=messages.some(m=>["inbound","outbound"].includes(m.direction)) ? getConversationWait(messages) : null;
-  const expired=CommercialPriority.validity(item)?.expired;
-  return getSalesFunnelState(expired ? {...item,expired} : item,conversation);
+  const result=getSalesFunnelState(item,conversation);
+  getSalesFunnelStateForItem.renderCache?.set(item,result);
+  return result;
 }
 
 function getSalesFunnelItems(items) {
@@ -10471,6 +10479,11 @@ function getPipelinePrimaryAction(item) {
 
 function getPipelineRiskAlerts(item) {
   const alerts = [];
+  const review = portfolioReview(item);
+  if (review) alerts.push({level:"critical",label:review});
+  const risk = CommercialPriority.validity(item);
+  if (risk?.commercialExpired) alerts.push({level:"danger",label:"Validade comercial vencida"});
+  if (risk?.linkExpired) alerts.push({level:"danger",label:"Link expirado"});
   const status = getReportStatus(item);
   const daysUntil = getDaysUntilEvent(item);
   const age = getLeadAgeInfo(item);
@@ -10710,10 +10723,27 @@ function navigateWorkspaceSection(hash, moveFocus = true) {
   target.scrollIntoView({ block: "start", behavior: "auto" });
 }
 
+function portfolioReview(item) {
+  const sale = CommercialStage.of(item);
+  const open = ["entrada","preparacao","enviada","negociacao","aprovada"].includes(sale.stage);
+  const now = Date.now();
+  const start = CommercialPriority.eventStart(item);
+  const due = Date.parse(getTaskPlan(item).due);
+  const advanced = operationStatuses.has(item.rawStatus || item.status);
+  if (sale.stage === "desfecho_a_apurar" || (open && start <= now))
+    return advanced ? "Apurar execução e sinal" : "Apurar desfecho antes de contatar";
+  if (!open) return "";
+  if (advanced || sale.flags.includes("sinal_em_conferencia")) return "Conferir sinal antes de cobrar";
+  if (due >= start) return "Antecipar retorno antes do evento";
+  if (start <= now + 7*864e5) return "Até 7 dias · conferir agenda e entrega";
+  return "";
+}
+
 function getPipelineQuickFilterDefinitions() {
   const today = startOfDay(new Date());
   const next7Days = addDays(today, 7);
   const definitions = [
+    { id:"reviewPortfolio", label:"Revisar carteira", matches:item=>Boolean(portfolioReview(item)) && (state.workspaceMode!=="sales" || Boolean(getSalesFunnelStateForItem(item))) },
     { id:"overduePlan", label:"Prazo vencido", matches:item=>item.stage!=="desfecho_pendente"&&["lead_recebido","proposta_pronta","proposta_enviada","negociacao"].includes(item.status)&&getTaskPlan(item).overdue },
     { id:"noPlan", label:"Sem próximo passo", matches:item=>item.stage!=="desfecho_pendente"&&["lead_recebido","proposta_pronta","proposta_enviada","negociacao"].includes(item.status)&&(!getOpportunityForItem(item)?.proxima_acao||!getTaskPlan(item).due) },
     { id:"validityRisk", label:"Validade em risco", matches:item=>Boolean(CommercialPriority.validity(item)) },
@@ -10801,7 +10831,7 @@ function getPipelineQuickFilterDefinitions() {
     },
   ];
   if (state.workspaceMode === "sales") {
-    const salesFilters = new Set(["all", "lead_recebido", "proposta_enviada", "negociacao", "urgent", "highScore", "noProposal", "approved", "awaitingSignal", "agency", "company", "overduePlan", "noPlan", "validityRisk"]);
+    const salesFilters = new Set(["all", "lead_recebido", "proposta_enviada", "negociacao", "urgent", "highScore", "noProposal", "approved", "awaitingSignal", "agency", "company", "reviewPortfolio", "overduePlan", "noPlan", "validityRisk"]);
     return definitions.filter((filter) => salesFilters.has(filter.id));
   }
   return definitions;
@@ -10810,6 +10840,7 @@ function getPipelineQuickFilterDefinitions() {
 function getFilteredPipelineItems(items = getPipelineItems()) {
   items = items.filter((item) => FunnelView.matches(item, fields.pipelineSearchInput?.value || ""));
   const activeFilter = state.activePipelineFilter || "all";
+  if (["reviewPortfolio","overduePlan","noPlan","validityRisk"].includes(activeFilter)) items=getSalesFunnelItems(items);
   if (activeFilter === "sales:negotiation") return getSalesFunnelItems(items).filter(item=>getSalesFunnelStateForItem(item)?.id==="negotiating");
   if (activeFilter.startsWith("sales:")) return getSalesFunnelItems(items).filter(item=>{const sale=getSalesFunnelStateForItem(item);return sale && (sale.id===activeFilter.slice(6)||sale.flags.includes(activeFilter.slice(6)));});
   const definition = getPipelineQuickFilterDefinitions().find((filter) => filter.id === activeFilter);
@@ -11832,6 +11863,13 @@ function openActionPlanDialog(kind, id) {
     return;
   }
   const plan = getTaskPlan(item);
+  const row=getOpportunityForItem(item);
+  const deal=row?.metadata?.negotiation || {};
+  const sale=getSalesFunnelStateForItem(item);
+  const negotiating=sale?.id==="negotiating";
+  const hint=EventDeal.cadence(item,row,sale);
+  const history=Array.isArray(deal.history)?deal.history:[];
+  const field=(key,label,required=true)=>`<label>${label}<input name="${key}" maxlength="140" ${required?"required":""} value="${escapeHtml(deal[key]||"")}" /></label>`;
   const eventStart = CommercialPriority.eventStart(item);
   const suggested = Math.min(Date.now()+864e5,Number.isFinite(eventStart) ? eventStart-36e5 : Infinity);
   const localDue = getLocalInputDateTime(plan.due || new Date(suggested));
@@ -11843,6 +11881,14 @@ function openActionPlanDialog(kind, id) {
       <option value="">Escolha uma pessoa</option>
       ${TEAM_EMAILS.map((email) => `<option value="${escapeHtml(email)}" ${plan.owner === email ? "selected" : ""}>${escapeHtml(email)}</option>`).join("")}
     </select></label>
+    ${hint?`<p role="status">${escapeHtml(hint)}</p>`:""}
+    ${negotiating?`<fieldset class="deal-fields"><legend>Negociação</legend>
+      ${field("seller","Vendedor responsável")}${field("decisor","Quem decide")}
+      <label>Decisão prevista<input type="date" name="decision" required max="${escapeHtml(item.date||"")}" value="${escapeHtml(deal.decision||"")}" /></label>
+      ${field("objection","Principal objeção",false)}
+      <label>Resultado do contato ou combinado<textarea name="agreement" maxlength="600">${escapeHtml(deal.agreement||"")}</textarea></label>
+      ${history.length?`<details><summary>Contatos registrados (${history.length})</summary>${history.slice().reverse().map(h=>`<p>${escapeHtml(formatSavedAt(h.at))} · ${escapeHtml(h.seller)} · ${escapeHtml(h.note)}</p>`).join("")}</details>`:""}
+    </fieldset>`:""}
     <label>Próximo passo<input name="action" maxlength="120" required value="${escapeHtml(plan.action === "Definir próximo passo" ? "" : plan.action)}" placeholder="Ex.: ligar para confirmar o formato" /></label>
     <label>Prazo<input name="due" type="datetime-local" required value="${localDue.date}T${localDue.time}" /></label>
     <label class="action-plan-contact"><input name="contact" type="checkbox" /> Contato realizado agora</label>
@@ -11858,11 +11904,22 @@ function openActionPlanDialog(kind, id) {
     if (!form.reportValidity()) return;
     const due = new Date(form.elements.due.value);
     if (Number.isNaN(due.getTime())) return;
-    if (due.getTime() > CommercialPriority.eventStart(item) && !operationStatuses.has(item.status)) {
+    if (due.getTime() >= CommercialPriority.eventStart(item) && !operationStatuses.has(item.status)) {
       const error = form.querySelector(".action-plan-error");
       error.hidden = false;
-      error.textContent = "Agende o retorno até o início do evento.";
+      error.textContent = "Agende o retorno antes do início do evento ou confira o desfecho.";
       return;
+    }
+    let negotiation;
+    if(negotiating) {
+      try {
+        negotiation=EventDeal.record(form,deal,form.elements.contact.checked);
+        if(due.getTime()<=Date.now() || form.elements.due.value.slice(0,10)>negotiation.decision)
+          throw Error("Escolha um prazo futuro até a data de decisão.");
+      } catch(e) {
+        const alert=form.querySelector(".action-plan-error");
+        alert.hidden=false; alert.textContent=e.message; return;
+      }
     }
     const submit = form.querySelector('[type="submit"]');
     submit.disabled = true;
@@ -11878,10 +11935,12 @@ function openActionPlanDialog(kind, id) {
       responsavel_id: form.elements.owner.value === normalizeEmail(state.session?.user?.email) ? state.session?.user?.id || null : null,
       proxima_acao: form.elements.action.value.trim(),
       proxima_acao_em: due.toISOString(),
-      metadata: { ...(state.opportunities.find((row) => row.id === item.opportunityId)?.metadata || {}), next_action_source: "manual" },
+      metadata: { ...(row?.metadata || {}), ...(negotiation?{negotiation}:{}), next_action_source: "manual" },
       ...(form.elements.contact.checked ? { ultimo_contato_em: new Date().toISOString() } : {}),
     };
-    const { data, error } = await state.supabase.from("oportunidades").update(changes).eq("id", item.opportunityId).select("*").single();
+    let write = state.supabase.from("oportunidades").update(changes).eq("id", item.opportunityId);
+    if(!QA_MODE && row?.updated_at) write=write.eq("updated_at",row.updated_at);
+    const { data, error } = await write.select("*").single();
     if (error || !data) {
       form.querySelector(".action-plan-error").textContent = "Não foi possível salvar. Confira a conexão e tente novamente.";
       form.querySelector(".action-plan-error").hidden = false;
@@ -13017,11 +13076,20 @@ function renderPipelineStage(stage, items) {
   `;
 }
 
-function renderPipeline() {
-  if (typeof renderOperationWorkspace === "function") renderOperationWorkspace();
-  renderCommercialDiagnostics();
-  if (typeof renderEventOperations === "function") renderEventOperations();
-  if (typeof renderEventOfferBuilder === "function") renderEventOfferBuilder();
+// Scoped to one synchronous render. Never reuse a stage across refreshes or sessions.
+function renderPipeline(searchOnly=false) {
+  const previous=getSalesFunnelStateForItem.renderCache;
+  getSalesFunnelStateForItem.renderCache=new WeakMap();
+  try { renderPipelineFrame(searchOnly===true); }
+  finally { getSalesFunnelStateForItem.renderCache=previous; }
+}
+function renderPipelineFrame(searchOnly) {
+  if(!searchOnly){
+    if (typeof renderOperationWorkspace === "function") renderOperationWorkspace();
+    renderCommercialDiagnostics();
+    if (typeof renderEventOperations === "function") renderEventOperations();
+    if (typeof renderEventOfferBuilder === "function") renderEventOfferBuilder();
+  }
   if (!nodes.pipelineBoard) {
     renderPipelineMetrics(getPipelineItems());
     return;
@@ -13050,11 +13118,13 @@ function renderPipeline() {
 
   const items = getPipelineItems();
   const filteredItems = getFilteredPipelineItems(items);
-  renderPipelineQuickFilters(items);
-  renderPipelineMetrics(items);
-  renderFinanceCommandPanel(items);
-  renderOperationsAgenda(items);
-  renderAvailabilityAlert();
+  if (!searchOnly) {
+    renderPipelineQuickFilters(items);
+    renderPipelineMetrics(items);
+    renderFinanceCommandPanel(items);
+    renderOperationsAgenda(items);
+    renderAvailabilityAlert();
+  }
 
   const allRows = [
     { id: "commercial", title: "Comercial", stages: salesFunnelStages.map((stage) => ({id:"sales_"+stage.id,row:"commercial",title:stage.label,description:stage.action,salesState:stage.id,legacyStage:({lead:"lead_recebido",preparation:"proposta_pronta",waiting:"proposta_enviada",negotiating:"negociacao"})[stage.id]||null,statuses:[]})) },
@@ -17465,12 +17535,12 @@ function bindEvents() {
   });
   fields.pipelineSearchInput?.addEventListener("input", () => {
     const started = performance.now();
-    renderPipeline();
+    renderPipeline(true);
     requestAnimationFrame(() => EventPerformance.measure("search",started,state.opportunities.length,innerWidth,performance.now()));
   });
   nodes.pipelineSearchClear?.addEventListener("click", () => {
     fields.pipelineSearchInput.value = "";
-    renderPipeline();
+    renderPipeline(true);
     fields.pipelineSearchInput.focus();
   });
   fields.globalSearchInput?.addEventListener("input", () => {

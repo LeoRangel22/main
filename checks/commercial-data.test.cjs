@@ -90,3 +90,25 @@ test('a failed page drains pending workers before retry and never exceeds four c
  release();await assert.rejects(first);await assert.rejects(same);assert.equal(active,0);assert.equal(started,4);
  assert.equal((await store.sync({force:true})).rows.propostas.length,500);assert.ok(peak<=4);
 });
+test('P00: negotiation preserves issue date, exact deadline, access and version boundaries',()=>{
+ const now=Date.parse('2026-12-13T15:00:00Z');
+ const item={kind:'proposal',date:'2026-12-20',status:'negociacao',sentAt:'2026-11-29T15:00:00Z',snapshot:{event:{validity:'14 dias'}}};
+ for(const delta of [-1,0,1]){
+   assert.equal(priorities.validity(item,now+delta).commercialExpired,delta>=0);
+   assert.equal(priorities.CommercialStage.of(item,null,now+delta).flags.includes('validade_vencida'),delta>=0);
+ }
+ const fresh={...item,sentAt:new Date(now).toISOString()};
+ assert.equal(priorities.validity(fresh,now),null);
+ const link=priorities.validity({...fresh,linkExpiresAt:new Date(now).toISOString()},now);
+ assert.ok(link.linkOnly && link.linkExpired && !link.commercialExpired);
+ for(const patch of [{isCurrentVersion:false},{publicationStatus:'draft'},{auditedSignal:true},{approvedException:true},{clientResponse:'confirmar'},{rawStatus:'confirmado'}])
+   assert.equal(priorities.validity({...item,...patch},now),null);
+});
+test('P00: 09:00 Rio event cannot wait until 15:42, including at the boundary',()=>{
+ const item={date:'2026-12-13',time:'09:00',id:'test',kind:'proposal',status:'negociacao'};
+ for(const due of ['2026-12-13T12:00Z','2026-12-13T18:42Z']){
+   const [task]=priorities.rank([{item,track:'Comercial',priority:10}],{now:Date.parse('2026-12-13T19:00Z'),planFor:()=>({due}),scheduledFor:()=>null,trackFor:t=>t.track});
+   assert.equal(task.title,'Apurar evento iniciado');
+   assert.ok(task.reasonCodes.includes('after_start'));
+ }
+});

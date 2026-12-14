@@ -128,6 +128,18 @@ async function concurrent(c,name) {
   await require('../checks/future-tariff-concurrency.cjs')(c,connect,name,actor);
   const claims=JSON.stringify({sub:actor,email:owner.email,role:'authenticated'});
   const opp=(await c.query("insert into oportunidades(cliente_nome,status) values('Concurrent fixture','proposta_pronta') returning id")).rows[0].id;
+  await c.query('begin');
+  try {
+    await c.query("select set_config('request.jwt.claims',$1,true)",[claims]);
+    const record=(await c.query("insert into propostas(oportunidade_id,cliente_nome,status,publication_status,snapshot,convidados,total,taxa_servico) values($1,'Finance fixture','proposta_pronta','ready','{}',40,11600,600) returning id,revision",[opp])).rows[0];
+    const inputs={food:38,crew:200,extras:0,tax:10,hours:3,hourly:3000,share:100,hall:60,floor:30,target:50};
+    const read=async values=>(await c.query('select public.event_quote_margin($1,$2,$3) as r',[record.id,record.revision,values])).rows[0].r;
+    assert.equal((await read(inputs)).incremental,2780);
+    assert.equal((await read(null)).contribution,8180);
+    assert.equal((await c.query("select has_function_privilege('anon','public.event_quote_margin(uuid,bigint,jsonb)','execute') ok")).rows[0].ok,false);
+    assert.equal((await c.query("select has_table_privilege('authenticated','event_private.quote_margin_reviews','SELECT') ok")).rows[0].ok,false);
+    await assert.rejects(read(inputs),/Já existe/);
+  } finally {await c.query('rollback');}
   const p=(await c.query("insert into propostas(oportunidade_id,cliente_nome,status,publication_status,snapshot) values($1,'Concurrent fixture','proposta_pronta','ready','{}') returning *",[opp])).rows[0];
   const writers=await Promise.all([connect(name),connect(name)]);
   try {
@@ -206,6 +218,20 @@ async function concurrent(c,name) {
     const legacy=(await c.query("insert into oportunidades(cliente_nome,status) values('Upgrade fixture','proposta_pronta') returning id")).rows[0];
     const preserved=(await c.query("insert into propostas(oportunidade_id,cliente_nome,status,publication_status,snapshot) values($1,'Upgrade fixture','proposta_pronta','ready','{\"historyMarker\":\"preserve\"}') returning id,public_token",[legacy.id])).rows[0];
     for(const f of migrationFiles.filter(f=>f>=priority)) await apply(c,`supabase/migrations/${f}`);
+    await c.query('begin');
+    try {
+      const guarded=await c.query(`
+        insert into oportunidades(cliente_nome,status,data_evento,horario_evento)
+        select 'Deadline fixture','negociacao',local_start::date,local_start::time
+        from (select (now() at time zone 'America/Sao_Paulo') + interval '1 hour' local_start) f
+        returning proxima_acao_em=now() as immediate, id`);
+      assert.equal(guarded.rows[0].immediate,true);
+      const manual=await c.query(`
+        update oportunidades set proxima_acao_em=now()+interval '15 minutes',
+          metadata=metadata||'{"next_action_source":"manual"}'::jsonb
+        where id=$1 returning proxima_acao_em=now()+interval '15 minutes' as preserved`,[guarded.rows[0].id]);
+      assert.equal(manual.rows[0].preserved,true);
+    } finally { await c.query('rollback'); }
     const after=(await c.query('select id,public_token,revision,snapshot from propostas where id=$1',[preserved.id])).rows[0];
     assert.equal(after.public_token,preserved.public_token); assert.equal(after.snapshot.historyMarker,'preserve'); assert.equal(Number(after.revision),1);
     console.log('PASS upgrade preserves history and links');
