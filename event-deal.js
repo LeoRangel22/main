@@ -22,13 +22,16 @@ const EventDeal = (() => {
     }
     return 'Revisar validade e histórico antes de propor encerramento.';
   }
+  function complete(deal) {
+    return ['seller','decisor','role','decision','channel','objection'].every(key=>typeof deal?.[key]==='string' && deal[key].trim());
+  }
   function record(form,prior,contact,now=new Date()) {
     const read=name=>form.elements[name].value.trim();
-    const data={decisor:read('decisor'),decision:read('decision'),objection:read('objection'),agreement:read('agreement'),seller:read('seller')};
-    if (!data.decisor || !data.seller || !data.decision || !read('action')) throw Error('Informe vendedor, decisor, data de decisão e próximo passo.');
+    const data={role:read('role'),channel:read('channel'),decisor:read('decisor'),decision:read('decision'),objection:read('objection'),agreement:read('agreement'),seller:read('seller')};
+    if (!complete(data) || !read('action')) throw Error('Preencha a ficha de negociação e o próximo passo.');
     if (contact && !data.agreement) throw Error('Registre o resultado do contato.');
     const history=Array.isArray(prior?.history)?prior.history:[];
-    return {...data,history:contact?[...history,{at:now.toISOString(),seller:data.seller,note:data.agreement}]:history};
+    return {...prior,...data,history:contact?[...history,{at:now.toISOString(),seller:data.seller,channel:data.channel,note:data.agreement}]:history};
   }
   function margin(data) {
     const keys=['revenue','tax','guests','food','crew','extras','hourly','hours','share','hall','floor','target'];
@@ -105,7 +108,7 @@ const EventDeal = (() => {
     }
     return {months:[...months.values()].sort((a,b)=>a.key.localeCompare(b.key)),samples};
   }
-  return {cadence,record,margin,cohorts,handoff,forecast};
+  return {complete,cadence,record,margin,cohorts,handoff,forecast};
 })();
 if(typeof module==='object') module.exports=EventDeal;
 
