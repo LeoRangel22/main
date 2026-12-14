@@ -14,7 +14,7 @@ test('negotiation saves a contact, restores history and escapes input',async({pa
  });
  const f=page.locator('.action-plan-form');
  await f.locator('[name=owner]').selectOption({index:1});
- for(const [name,value] of Object.entries({seller:'Equipe QA',decision:'2099-12-01',due:'2099-11-30T12:00',agreement:'Rever <em>formato</em>',action:'Confirmar'}))
+ for(const [name,value] of Object.entries({role:'Diretoria',channel:'Telefone',objection:'Nenhuma',seller:'Equipe QA',decision:'2099-12-01',due:'2099-11-30T12:00',agreement:'Rever <em>formato</em>',action:'Confirmar'}))
    await f.locator('[name='+name+']').fill(value);
  await f.locator('[name=contact]').check();
  await f.locator('[type=submit]').click();await expect(f).toBeVisible();

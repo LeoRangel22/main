@@ -10479,6 +10479,10 @@ function getPipelinePrimaryAction(item) {
 
 function getPipelineRiskAlerts(item) {
   const alerts = [];
+  if (item.kind === "proposal" && getSalesFunnelStateForItem(item)?.id === "negotiating" &&
+      !EventDeal.complete(getOpportunityForItem(item)?.metadata?.negotiation)) {
+    alerts.push({level:"danger", label:"Ficha de negociação incompleta"});
+  }
   const review = portfolioReview(item);
   if (review) alerts.push({level:"critical",label:review});
   const risk = CommercialPriority.validity(item);
@@ -11856,7 +11860,7 @@ function renderTaskPlan(task) {
   </div>`;
 }
 
-function openActionPlanDialog(kind, id) {
+function openActionPlanDialog(kind, id, move = null) {
   const item = getPipelineItems().find((row) => row.kind === kind && row.id === id);
   if (!item?.opportunityId) {
     showToast("Este registro ainda não tem vínculo comercial. Atualize o funil e tente novamente.");
@@ -11866,7 +11870,12 @@ function openActionPlanDialog(kind, id) {
   const row=getOpportunityForItem(item);
   const deal=row?.metadata?.negotiation || {};
   const sale=getSalesFunnelStateForItem(item);
-  const negotiating=sale?.id==="negotiating";
+  const negotiating=!!move || sale?.id==="negotiating";
+  const userId=state.session?.user?.id;
+  if (negotiating && (!row || (!QA_MODE && !row.updated_at))) {
+    showToast("Atualize o funil para carregar a oportunidade antes de negociar.");
+    return;
+  }
   const hint=EventDeal.cadence(item,row,sale);
   const history=Array.isArray(deal.history)?deal.history:[];
   const field=(key,label,required=true)=>`<label>${label}<input name="${key}" maxlength="140" ${required?"required":""} value="${escapeHtml(deal[key]||"")}" /></label>`;
@@ -11884,8 +11893,9 @@ function openActionPlanDialog(kind, id) {
     ${hint?`<p role="status">${escapeHtml(hint)}</p>`:""}
     ${negotiating?`<fieldset class="deal-fields"><legend>Negociação</legend>
       ${field("seller","Vendedor responsável")}${field("decisor","Quem decide")}
+      ${field("role","Função de quem decide")}${field("channel","Canal do próximo contato")}
       <label>Decisão prevista<input type="date" name="decision" required max="${escapeHtml(item.date||"")}" value="${escapeHtml(deal.decision||"")}" /></label>
-      ${field("objection","Principal objeção",false)}
+      ${field("objection","Principal objeção (ou nenhuma)")}
       <label>Resultado do contato ou combinado<textarea name="agreement" maxlength="600">${escapeHtml(deal.agreement||"")}</textarea></label>
       ${history.length?`<details><summary>Contatos registrados (${history.length})</summary>${history.slice().reverse().map(h=>`<p>${escapeHtml(formatSavedAt(h.at))} · ${escapeHtml(h.seller)} · ${escapeHtml(h.note)}</p>`).join("")}</details>`:""}
     </fieldset>`:""}
@@ -11893,7 +11903,7 @@ function openActionPlanDialog(kind, id) {
     <label>Prazo<input name="due" type="datetime-local" required value="${localDue.date}T${localDue.time}" /></label>
     <label class="action-plan-contact"><input name="contact" type="checkbox" /> Contato realizado agora</label>
     <p class="action-plan-error" role="alert" hidden></p>
-    <div class="action-plan-dialog-actions"><button class="secondary" type="button" data-close-plan>Cancelar</button><button class="primary" type="submit">Salvar plano</button></div>
+    <div class="action-plan-dialog-actions"><button class="secondary" type="button" data-close-plan>Cancelar</button><button class="primary" type="submit">${move?"Salvar plano e avançar":"Salvar plano"}</button></div>
   </form>`;
   document.body.append(dialog);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
@@ -11902,6 +11912,7 @@ function openActionPlanDialog(kind, id) {
     event.preventDefault();
     const form = event.currentTarget;
     if (!form.reportValidity()) return;
+    if (form.querySelector('[type="submit"]').disabled) return;
     const due = new Date(form.elements.due.value);
     if (Number.isNaN(due.getTime())) return;
     if (due.getTime() >= CommercialPriority.eventStart(item) && !operationStatuses.has(item.status)) {
@@ -11938,9 +11949,27 @@ function openActionPlanDialog(kind, id) {
       metadata: { ...(row?.metadata || {}), ...(negotiation?{negotiation}:{}), next_action_source: "manual" },
       ...(form.elements.contact.checked ? { ultimo_contato_em: new Date().toISOString() } : {}),
     };
+    if (!dialog.open) return;
+    if (userId !== state.session?.user?.id || (move && !move.current())) {
+      const alert=form.querySelector(".action-plan-error");
+      alert.hidden=false;
+      alert.textContent="A sessão ou proposta mudou. Feche e atualize o funil.";
+      return;
+    }
+    const cancel = form.querySelector("[data-close-plan]");
+    const preventClose = e => e.preventDefault();
+    dialog.addEventListener("cancel", preventClose);
+    cancel.disabled = true;
     let write = state.supabase.from("oportunidades").update(changes).eq("id", item.opportunityId);
     if(!QA_MODE && row?.updated_at) write=write.eq("updated_at",row.updated_at);
-    const { data, error } = await write.select("*").single();
+    const { data, error } = await Promise.resolve(write.select("*").single()).catch(error=>({error}));
+    dialog.removeEventListener("cancel", preventClose);
+    cancel.disabled = false;
+    if (userId !== state.session?.user?.id) {
+      dialog.close();
+      showToast("A sessão mudou. Confira o plano antes de continuar.");
+      return;
+    }
     if (error || !data) {
       form.querySelector(".action-plan-error").textContent = "Não foi possível salvar. Confira a conexão e tente novamente.";
       form.querySelector(".action-plan-error").hidden = false;
@@ -11957,6 +11986,10 @@ function openActionPlanDialog(kind, id) {
     dialog.close();
     renderPipeline();
     renderCommercialTimeline(getActiveProposal());
+    if (move) {
+      if (!move.current()) return showToast("Plano salvo. A proposta mudou. Atualize antes de avançar.");
+      return move.advance();
+    }
     showToast("Responsável e próxima ação salvos.");
   });
   dialog.showModal();
@@ -13882,6 +13915,21 @@ async function updateProposalStatus(proposalId, nextStatus, signalInfo = null, o
 
 
   const normalizedNext = normalizeProposalStatus(nextStatus);
+  if (options.planSaved && !options.planSaved()) {
+    showToast("Plano salvo. A proposta mudou. Atualize antes de avançar.");
+    return;
+  }
+  if (normalizedNext === "negociacao" && !options.planSaved) {
+    const { revision, status, oportunidade_id } = proposal;
+    const userId = state.session.user.id;
+    renderPipeline();
+    const current = () => state.session?.user?.id === userId && state.proposals.some(p =>
+        p.id === proposalId && p.revision === revision && p.status === status && p.oportunidade_id === oportunidade_id);
+    return openActionPlanDialog("proposal", proposalId, {
+      current,
+      advance: () => updateProposalStatus(proposalId, nextStatus, signalInfo, {...options, planSaved:current}),
+    });
+  }
   const wasCanceled = normalizeProposalStatus(proposal.status) === "cancelado" && normalizedNext !== "cancelado";
   const finalPaymentRequiredStatuses = new Set(["evento_proximo", "pos_venda"]);
   let paymentSignal = signalInfo;
@@ -13963,7 +14011,8 @@ async function updateProposalStatus(proposalId, nextStatus, signalInfo = null, o
 
   if (error) {
     console.warn("Falha ao atualizar status da proposta.", error);
-    showToast(error?.code === "PT409" ? getSupabaseSaveErrorMessage(error) : "Não foi possível mudar a etapa.");
+    const message = error?.code === "PT409" ? getSupabaseSaveErrorMessage(error) : "Não foi possível mudar a etapa.";
+    showToast(options.planSaved ? "Plano salvo. " + message : message);
     renderPipeline();
     return;
   }
