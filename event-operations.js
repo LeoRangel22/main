@@ -43,6 +43,7 @@ async function loadOpsExecution({force=false}={}) {
 function getOpsExecutionEntries(items=getOpsItems(), now=new Date()) {
   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(now);
   const horizon=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date(now.getTime()+7*864e5));
+  const tomorrow=new Date(Date.parse(today+'T00:00:00Z')+864e5).toISOString().slice(0,10);
   const entries=[];
   for(const request of opsExecutionState().rows){
     const item=items.find(i=>i.id===request.proposal_id),expired=new Date(request.expires_at)<=now;
@@ -50,7 +51,7 @@ function getOpsExecutionEntries(items=getOpsItems(), now=new Date()) {
   }
   for(const item of items){
     const p=state.proposals.find(p=>p.id===item.id),past=Boolean(item.date&&item.date<today),plan=getTaskPlan(item);
-    const terminal=['cancelado','perdido','realizado','pos_venda'].includes(item.status);
+    const terminal=['cancelado','perdido','realizado','pos_venda','sem_retorno'].includes(item.status);
     if(terminal)continue;
     const pending=p?.snapshot?.pagamentoSinal?.validacaoPendente===true;
     const proof=p?.comprovante_sinal||item.hasSignalProof;
@@ -68,8 +69,12 @@ function getOpsExecutionEntries(items=getOpsItems(), now=new Date()) {
       const reason=!handoff?'Prontidão sem checklist carregado':incomplete.length?`${incomplete.length} tarefas sem conclusão ou ciência`:handoff.changes_pending?'Alterações operacionais sem ciência':'Revisar liberação da operação';
       entries.push({key:`operation:${item.id}`,kind:'operation',item,name:item.name,date:item.date||'',score:item.date===today?150:120,reason,owner:plan.owner||'Equipe operacional'});
     }
-    if(!operationStatuses.has(item.status)&&(plan.overdue||!plan.owner||!plan.due||getOpsIncoming(item))){
-      entries.push({key:`contact:${item.id}`,kind:'contact',item,name:item.name,date:item.date||'',score:getOpsIncoming(item)?125:80,reason:getOpsIncoming(item)?'Resposta do cliente aguardando atendimento':plan.overdue?'Próximo contato vencido':!plan.owner?'Definir responsável':'Definir próximo contato',owner:plan.owner||'Sem responsável'});
+    if(!operationStatuses.has(item.status)){
+      const critical=!!item.date&&item.date<=tomorrow;
+      const incoming=getOpsIncoming(item);
+      if(critical||plan.overdue||!plan.owner||!plan.due||incoming){
+        entries.push({key:`contact:${item.id}`,kind:'contact',item,name:item.name,date:item.date||'',score:critical?(item.date===today?145:135):incoming?125:80,reason:critical?'Data crítica · conferir aceite, sinal, reserva e desfecho com a equipe antes de qualquer contato':incoming?'Resposta do cliente aguardando atendimento':plan.overdue?'Próximo contato vencido':!plan.owner?'Definir responsável':'Definir próximo contato',owner:plan.owner||'Sem responsável'});
+      }
     }
   }
   return entries.sort((a,b)=>b.score-a.score||(a.date||'9999').localeCompare(b.date||'9999')||a.key.localeCompare(b.key));
@@ -580,6 +585,34 @@ setInterval(refreshEventChannelInbox,30000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshEventChannelInbox();});
 
 // Read-only projection of the authorized dashboard snapshot; never sends or retries.
+// Never substitute an opportunity's current contact for the original send destination.
+function opsHistoricalDestination(row) {
+ const value=typeof row.destination==='string'?row.destination.trim():'';
+ if(!value)return 'Não registrado';
+ const valid=row.channel==='email'?value.length<=254&&/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value):
+   row.channel==='whatsapp'&&/^\+?[\d ()-]+$/.test(value)&&/^\d{8,15}$/.test(value.replace(/\D/g,''));
+ return valid?value:'Registro inválido ou não exibível';
+}
+// Render an allowlisted explanation, not raw provider errors (which may contain private data).
+function opsHistoricalDiagnostic(row) {
+ const detail=typeof row.detail==='string'?row.detail.trim():'';
+ if(!detail)return 'Motivo específico não registrado';
+ const http=/^ZeptoMail recusou o envio \(HTTP ([45]\d\d)\)\./.exec(detail);
+ if(http)return 'Provedor recusou a tentativa (HTTP '+http[1]+').';
+ const safe={
+  'Timeout. Conferir provedor antes de repetir.':'Tempo de resposta excedido; resultado incerto.',
+  'Resposta do provedor sem confirmação válida. Conferir antes de repetir.':'Resposta do provedor sem confirmação válida.',
+  'O provedor recusou a tentativa registrada pelo Bot.':'Provedor recusou a tentativa registrada pelo Bot.',
+  'Resultado incerto no Bot. Conferir o registro antes de repetir.':'Resultado incerto no Bot.',
+  'Vínculo de resposta não confirmado; transporte não iniciado.':'Vínculo de resposta não confirmado; transporte não iniciado.',
+  'Janela ou escopo de resposta mudou; transporte não iniciado.':'Janela ou escopo de resposta mudou; transporte não iniciado.',
+  'A proposta mudou após a revisão. Nenhuma mensagem foi tentada.':'A proposta mudou após a revisão; transporte não iniciado.',
+  'Envio pelo Bot ainda não habilitado. Nenhuma mensagem foi tentada.':'Envio pelo Bot ainda não habilitado; transporte não iniciado.',
+  'O contexto autorizado mudou ou expirou. Revise antes de tentar novamente.':'Contexto autorizado mudou ou expirou.',
+  'Envio não tentado pelo Bot: autorização, prazo ou política precisam de revisão.':'Autorização, prazo ou política precisam de revisão.'
+ };
+ return Object.prototype.hasOwnProperty.call(safe,detail)?safe[detail]:'Motivo específico não disponível em formato sanitizado';
+}
 function opsCommunicationExceptions(outbox, proposals, opportunities, now=Date.now()) {
  return outbox.map(row=>{
   const proposal=proposals.find(p=>p.id===row.proposal_id);
@@ -588,35 +621,40 @@ function opsCommunicationExceptions(outbox, proposals, opportunities, now=Date.n
   const version=!proposal||revision===null?'unknown':proposal.is_current===true&&Number(proposal.revision)===revision?'current':'other';
   const delivery=row.delivery_status||row.status;
   const confirmed=['delivered','read'].includes(delivery);
-  const category=['uncertain','sending'].includes(row.status)?row.status:delivery==='failed'||row.status==='failed'?'failed':version==='unknown'?'unlinked':version==='other'?'revision':!confirmed?'receipt':'confirmed';
+  const paused=row.status==='paused'&&!row.delivery_status&&!row.provider_id&&!row.provider_reference;
+   const category=paused?'paused':delivery==='failed'||row.status==='failed'?'failed':delivery==='uncertain'||row.status==='uncertain'?'uncertain':row.status==='sending'?'sending':version==='unknown'?'unlinked':version==='other'?'revision':!confirmed?'receipt':'confirmed';
   const age=Number.isFinite(Date.parse(row.created_at))?Math.max(0,Math.floor((now-Date.parse(row.created_at))/3600000)):null;
-  return {row,revision,version,category,age,owner:opportunity?.responsavel_email||proposal?.responsavel_email||'',name:proposal?.cliente_nome||'Proposta não carregada',canOpen:Boolean(opportunity&&proposal&&proposal.oportunidade_id===opportunity.id)};
+  return {row,revision,version,category,age,destination:opsHistoricalDestination(row),diagnostic:opsHistoricalDiagnostic(row),owner:opportunity?.responsavel_email||proposal?.responsavel_email||'',name:proposal?.cliente_nome||'Proposta não carregada',canOpen:Boolean(opportunity&&proposal&&proposal.oportunidade_id===opportunity.id)};
  });
 }
 function renderOpsCommunicationExceptions(){
- const labels={uncertain:'Resultado incerto',sending:'Em andamento',failed:'Falha registrada',unlinked:'Vínculo incompleto',revision:'Outra revisão',receipt:'Sem recibo de entrega',confirmed:'Entrega registrada'};
- const actions={uncertain:'Conferir o identificador no provedor; não repetir o envio.',sending:'Consultar o registro existente; não iniciar outra tentativa.',failed:'Revisar a falha e o destinatário antes de decidir novo contato.',unlinked:'Conferir proposta, revisão e referência original. Não vincular por telefone ou horário.',revision:'Conferir a revisão de origem. Este recibo não comprova a entrega da revisão atual.',receipt:'Consultar o recibo da tentativa original. Ausência de recibo não comprova falha.',confirmed:'Entrega registrada para esta tentativa. Não comprova resposta ou aceite comercial.'};
+ const labels={paused:'Pausado sem tentativa de transporte',uncertain:'Resultado incerto',sending:'Em andamento',failed:'Falha registrada',unlinked:'Vínculo incompleto',revision:'Outra revisão',receipt:'Sem recibo de entrega',confirmed:'Entrega registrada'};
+ const actions={paused:'Revisar autorização e contexto; não existe recibo a consultar nesta pausa.',uncertain:'Conferir o identificador no provedor; não repetir o envio.',sending:'Consultar o registro existente; não iniciar outra tentativa.',failed:'Revisar a falha e o destinatário antes de decidir novo contato.',unlinked:'Conferir proposta, revisão e referência original. Não vincular por telefone ou horário.',revision:'Conferir a revisão de origem. Este recibo não comprova a entrega da revisão atual.',receipt:'Consultar o recibo da tentativa original. Ausência de recibo não comprova falha.',confirmed:'Entrega registrada para esta tentativa. Não comprova resposta ou aceite comercial.'};
  const all=opsCommunicationExceptions(eventOps.outbox,state.proposals,state.opportunities),f=eventOps.exceptionFilters||{};
  const select=(key,label,options)=>`<label>${label}<select aria-label="${escapeHtml(label)}" data-ops-exception-filter="${key}">${options.map(([v,t])=>`<option value="${escapeHtml(v)}" ${(f[key]||'all')===v?'selected':''}>${escapeHtml(t)}</option>`).join('')}</select></label>`;
  const rows=all.filter(x=>(!f.channel||f.channel==='all'||x.row.channel===f.channel)&&(!f.category||f.category==='all'||x.category===f.category)&&(!f.version||f.version==='all'||x.version===f.version)&&(!f.age||f.age==='all'||x.age!==null&&x.age>=Number(f.age))&&(!f.owner||f.owner==='all'||(x.owner||'unassigned')===f.owner));
- return `<section aria-label="Central de exceções de comunicação"><h3>Central de exceções de comunicação</h3><p>Leitura dos ${all.length} envios carregados no painel; pode não cobrir todo o histórico. Aceito não significa entregue. Nenhuma ação desta central reenvia mensagens.</p><div class="event-ops-toolbar">${select('channel','Canal',[['all','Todos'],['email','E-mail'],['whatsapp','WhatsApp']])}${select('category','Situação',[['all','Todas'],...Object.entries(labels)])}${select('version','Revisão',[['all','Todas'],['current','Atual'],['other','Outra revisão'],['unknown','Vínculo incompleto']])}${select('age','Idade',[['all','Qualquer idade'],['24','24 horas ou mais'],['168','7 dias ou mais']])}${select('owner','Responsável',[['all','Todos'],['unassigned','Sem responsável'],...[...new Set(all.map(x=>x.owner).filter(Boolean))].sort().map(x=>[x,x])])}</div><p role="status">${rows.length} no filtro · ${all.filter(x=>x.category!=='confirmed').length} exceções no recorte. Atualize o painel para consultar registros novos.</p><div class="event-ops-list">${rows.map(x=>`<article class="event-ops-row" data-communication-state="${x.category}"><span><strong>${escapeHtml(x.name)} · ${escapeHtml(x.row.channel)}</strong><small>${escapeHtml(labels[x.category])} · ${escapeHtml(opsMessageStatus(x.row))}</small><small>Revisão ${x.revision??'não identificada'} · ${x.age===null?'idade desconhecida':x.age+' h'} · ${escapeHtml(x.owner||'Sem responsável')}</small><small>Envio: ${escapeHtml(x.row.id)} · Referência: ${escapeHtml(x.row.provider_id||'ausente')}</small><small>Última consulta de entrega: ${x.row.delivery_checked_at?escapeHtml(formatSavedAt(x.row.delivery_checked_at)):'não registrada'}</small><p>${escapeHtml(actions[x.category])}</p>${x.canOpen?`<button type="button" class="secondary" data-ops-work="${escapeHtml(x.row.opportunity_id)}">Conferir evento</button>`:''}</span></article>`).join('')||'<p>Nenhum envio neste filtro. Isso não comprova ausência de exceções fora do recorte.</p>'}</div></section>`;
+ return `<section aria-label="Central de exceções de comunicação"><h3>Central de exceções de comunicação</h3><p>Leitura dos ${all.length} envios carregados no painel; pode não cobrir todo o histórico. Aceito não significa entregue. Nenhuma ação desta central reenvia mensagens.</p><div class="event-ops-toolbar">${select('channel','Canal',[['all','Todos'],['email','E-mail'],['whatsapp','WhatsApp']])}${select('category','Situação',[['all','Todas'],...Object.entries(labels)])}${select('version','Revisão',[['all','Todas'],['current','Atual'],['other','Outra revisão'],['unknown','Vínculo incompleto']])}${select('age','Idade',[['all','Qualquer idade'],['24','24 horas ou mais'],['168','7 dias ou mais']])}${select('owner','Responsável',[['all','Todos'],['unassigned','Sem responsável'],...[...new Set(all.map(x=>x.owner).filter(Boolean))].sort().map(x=>[x,x])])}</div><p role="status">${rows.length} no filtro · ${all.filter(x=>x.category!=='confirmed').length} exceções no recorte. Atualize o painel para consultar registros novos.</p><div class="event-ops-list">${rows.map(x=>`<article class="event-ops-row" data-communication-state="${x.category}"><span><strong>${escapeHtml(x.name)} · ${escapeHtml(x.row.channel)}</strong><small>${escapeHtml(labels[x.category])} · ${escapeHtml(opsMessageStatus(x.row))}</small><small>Revisão ${x.revision??'não identificada'} · ${x.age===null?'idade desconhecida':x.age+' h'} · ${escapeHtml(x.owner||'Sem responsável')}</small><small>Envio: ${escapeHtml(x.row.id)} · Referência: ${escapeHtml(x.row.provider_id||'ausente')}</small>${['paused','failed','uncertain'].includes(x.category)?`<small>Destino histórico: ${escapeHtml(x.destination)}</small><small>Diagnóstico: ${escapeHtml(x.diagnostic)}</small>`:''}<small>Última consulta de entrega: ${x.row.delivery_checked_at?escapeHtml(formatSavedAt(x.row.delivery_checked_at)):'não registrada'}</small><p>${escapeHtml(actions[x.category])}</p>${x.canOpen?`<button type="button" class="secondary" data-ops-work="${escapeHtml(x.row.opportunity_id)}">Conferir evento</button>`:''}</span></article>`).join('')||'<p>Nenhum envio neste filtro. Isso não comprova ausência de exceções fora do recorte.</p>'}</div></section>`;
 }
 
 // A conferência usa apenas a carteira já carregada. Nenhum contato ou gravação.
 function buildReviewQueue(items,ops,proposals,views,planFor,now=new Date()){
  const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(now);
+ const tomorrow=new Date(Date.parse(day+'T00:00:00Z')+864e5).toISOString().slice(0,10);
  const rows=[],seen=new Set();
  for(const i of items){
   const id=i.opportunityId;
-  if(!id||seen.has(id)||i.isCurrentVersion===false||['cancelado','perdido','realizado','pos_venda'].includes(i.status))continue;
+  if(!id||seen.has(id)||i.isCurrentVersion===false||['cancelado','perdido','realizado','pos_venda','sem_retorno'].includes(i.status))continue;
   seen.add(id);
   const p=i.kind==='proposal'?proposals.find(p=>p.id===i.id):null;
-  const plan=planFor(i),past=!!i.date&&i.date<day,today=i.date===day;
+  const plan=planFor(i),past=!!i.date&&i.date<day,today=i.date===day,critical=today||i.date===tomorrow;
   const paid=i.snapshot?.pagamentoSinal,proof=!!(paid||i.hasSignalProof||i.hasRemainingPayment||i.hasRemainingProof);
   const operation=proof||['confirmado','pagamento_final','planejamento','evento_proximo'].includes(i.status);
-  const sent=!!i.sentAt&&!i.isDraft,expired=!!p?.public_token_revoked_at||Date.parse(i.linkExpiresAt)<=+now;
-  const viewed=!!p&&(views||[]).some(v=>v.proposta_id===i.id&&(!v.first_viewed_at||!i.sentAt||Date.parse(v.first_viewed_at)>=Date.parse(i.sentAt)));
-  const sentRows=p?ops.outbox.filter(r=>r.proposal_id===i.id&&(!p.revision||r.reviewed_revision==p.revision)):[];
+  const sentAt=Date.parse(i.sentAt),sent=Number.isFinite(sentAt)&&sentAt<=+now&&!i.isDraft;
+  const expired=!!p?.public_token_revoked_at||Date.parse(i.linkExpiresAt)<=+now;
+  const viewed=!!p&&sent&&(views||[]).some(v=>v.proposta_id===i.id&&
+   [v.created_at,v.last_view_at,v.first_view_at,v.first_viewed_at].some(at=>Date.parse(at)>=sentAt&&Date.parse(at)<=+now));
+  const revision=Number(p?.revision);
+  const sentRows=p&&Number.isSafeInteger(revision)&&revision>0?ops.outbox.filter(r=>r.proposal_id===i.id&&Number(r.reviewed_revision)===revision):[];
   const delivered=sentRows.some(r=>['delivered','read'].includes(r.delivery_status));
   const evidence=viewed?'Visualização registrada':delivered?'Entrega registrada, sem visualização':sent?'Envio registrado, entrega não comprovada':'Sem envio confirmado';
   const reservation=p&&ops.reservations.find(r=>r.opportunity_id===id&&r.proposal_id===i.id&&r.status==='confirmed');
@@ -630,7 +668,8 @@ function buildReviewQueue(items,ops,proposals,views,planFor,now=new Date()){
   if(!plan.due)flags.push('Sem prazo');
   if(!plan.owner)flags.push('Sem responsável comercial');
   if(expired)flags.push('Link vencido ou revogado');
-  if(operation||hand){
+  if(critical)flags.push('Data crítica · hoje ou amanhã');
+  if(operation||hand||critical){
    if(!reservation)flags.push('Reserva desta versão não confirmada nos dados carregados');
    if(!hand||!tasks.length)flags.push('Sem checklist ativo desta versão');
    if(hand?.changes_pending)flags.push('Revisão operacional pendente');
@@ -640,19 +679,19 @@ function buildReviewQueue(items,ops,proposals,views,planFor,now=new Date()){
   }
   const reply=!!i.clientResponse||ops.messages.some(m=>m.opportunity_id===id&&m.direction==='inbound'&&(!i.sentAt||Date.parse(m.occurred_at)>=Date.parse(i.sentAt)));
   const blocked=reply||i.pendingDraftId||i.isDraft||i.dashboardEvidencePending||i.expired||i.possibleDuplicate;
-  const action=past?'Conferir desfecho com a equipe, sem encerrar automaticamente':!i.date?'Validar data com a equipe':operation?'Conferir pagamento, reserva, capacidade e responsáveis':today?'Conferir aceite com a equipe antes de mobilizar a operação':blocked?'Revisar resposta, versão e histórico':expired?'Revisar validade antes de oferecer novo acesso':!sent?'Verificar atendimento inicial':viewed?'Revisar retorno do cliente':'Conferir recebimento pelo canal original';
-  const priority=past?4:today?0:!i.date?3:operation&&!reservation?1:plan.overdue?2:3;
-  const deadline=past||!i.date?'Na revisão da carteira':today?'Agora':plan.overdue||operation&&!reservation?'Hoje, antes do evento':plan.due?'Até '+new Date(plan.due).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}):'Hoje';
-  const draft=!operation&&!blocked&&sent&&!expired&&i.date>day&&plan.overdue&&['proposta_enviada','negociacao'].includes(i.status)?
+  const action=past?'Conferir desfecho com a equipe, sem encerrar automaticamente':!i.date?'Validar data com a equipe':operation?'Conferir pagamento, reserva, capacidade e responsáveis':critical?'Conferir aceite, sinal, reserva e desfecho com a equipe antes de qualquer contato':blocked?'Revisar resposta, versão e histórico':expired?'Revisar validade antes de oferecer novo acesso':!sent?'Verificar atendimento inicial':viewed?'Revisar retorno do cliente':'Conferir recebimento pelo canal original';
+  const priority=past?4:today?0:critical||operation&&!reservation?1:!i.date?3:plan.overdue?2:3;
+  const deadline=past||!i.date?'Na revisão da carteira':today?'Agora':critical||plan.overdue||operation&&!reservation?'Hoje, antes do evento':plan.due?'Até '+new Date(plan.due).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}):'Hoje';
+  const draft=!operation&&!critical&&!blocked&&sent&&!expired&&i.date>day&&plan.overdue&&['proposta_enviada','negociacao'].includes(i.status)?
    (viewed?'Olá! Ficou alguma dúvida sobre a proposta do evento? Posso ajudar a ajustar o formato ou o cardápio.':'Olá! Você conseguiu receber a proposta do evento? Posso ajudar se precisar de alguma informação.'):'';
-  rows.push({i,plan,flags,evidence,draft,action,priority,deadline,past,operation:operation||!!hand,expired,viewed,reserved:!!reservation});
+  rows.push({i,plan,flags,evidence,draft,action,priority,deadline,past,critical,operation:operation||!!hand,expired,viewed,reserved:!!reservation});
  }
  return rows.sort((a,b)=>a.priority-b.priority||String(a.i.date||'').localeCompare(String(b.i.date||'')));
 }
 function renderReviewQueue(items,mode){
  if(eventOps.loading||eventOps.error||!eventOps.loadedFor||eventOps.loadedFor!==state.session?.user?.id)return '<p role="status">Aguardando dados atualizados desta conta. Use Atualizar se necessário.</p>';
  const all=buildReviewQueue(items,eventOps,state.proposals,state.proposalViews,getTaskPlan);
- const filters={late:['Ações vencidas',x=>x.plan.overdue&&!x.past],operations:['Reservas e operação',x=>x.operation&&!x.past],links:['Links vencidos',x=>x.expired&&!x.past],missing:['Sem data',x=>!x.i.date],history:['Datas passadas',x=>x.past],active:['Carteira atual',x=>!x.past]};
+ const filters={late:['Ações vencidas',x=>x.plan.overdue&&!x.past],operations:['Reservas e operação',x=>(x.operation||x.critical)&&!x.past],links:['Links vencidos',x=>x.expired&&!x.past],missing:['Sem data',x=>!x.i.date],history:['Datas passadas',x=>x.past],active:['Carteira atual',x=>!x.past]};
  const key=mode==='control'?'operations':eventOps.reviewFilter||'late';
  const rows=all.filter(filters[key][1]);
  const esc=v=>escapeHtml(String(v??''));

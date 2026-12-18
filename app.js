@@ -6965,7 +6965,7 @@ function getDraftAvailabilityWindow() {
 }
 
 function isAvailabilityRelevantStatus(status) {
-  return !["cancelado", "pos_venda"].includes(normalizeProposalStatus(status));
+  return !["cancelado", "perdido", "sem_retorno", "pos_venda", "desfecho_pendente"].includes(normalizeProposalStatus(status));
 }
 
 function isSameDraftItem(item) {
@@ -12355,44 +12355,29 @@ function getAgendaEventLabel(item) {
   return `${dateLabel} · ${timeLabel} · ${item.guests || 0} pax`;
 }
 
-function getOperationalAgendaCollections(items = getPipelineItems()) {
-  const today = startOfDay(new Date());
-  const tomorrowLimit = addDays(today, 2);
-  const agendaItems = items
-    .map((item) => ({ ...item, eventDate: parseLocalIsoDate(item.date) }))
-    .filter((item) => item.eventDate);
+function getOperationalAgendaCollections(items = getPipelineItems(), now = new Date()) {
+  // One agenda row per opportunity. Use Rio dates, and never promote a date
+  // or a legacy stage into a confirmed sale or reservation.
+  const today = CommercialPriority.today(now);
+  const tomorrow = new Date(Date.parse(today + "T00:00:00Z") + 864e5).toISOString().slice(0, 10);
+  const agendaItems = getCommercialCalendarEntries(items.map(item => ({
+    ...item, duration: Object.prototype.hasOwnProperty.call(item, "briefingDuration") ? item.briefingDuration : item.duration,
+  }))).filter(item => item.calendarDate && item.calendarDate >= today &&
+    item.stage !== "desfecho_pendente" &&
+    !["cancelado", "perdido", "realizado", "pos_venda", "sem_retorno"].includes(normalizeProposalStatus(item.status)));
 
-  const upcoming = agendaItems
-    .filter((item) => item.kind === "proposal" && isSoldReportItem(item) && item.eventDate >= today && item.eventDate < tomorrowLimit)
-    .sort((a, b) => {
-      const dateDiff = a.eventDate - b.eventDate;
-      if (dateDiff) return dateDiff;
-      return (timeToMinutes(String(a.time).slice(0, 5)) || 0) - (timeToMinutes(String(b.time).slice(0, 5)) || 0);
-    });
+  const upcoming = agendaItems.filter(item => item.calendarDate <= tomorrow);
+  const planningQueue = agendaItems.filter(item => item.kind === "proposal" &&
+    ["confirmado", "pagamento_final", "planejamento"].includes(getReportStatus(item)));
 
-  const planningQueue = agendaItems
-    .filter((item) => item.kind === "proposal" && ["confirmado", "pagamento_final", "planejamento"].includes(getReportStatus(item)))
-    .sort((a, b) => {
-      const dateDiff = a.eventDate - b.eventDate;
-      if (dateDiff) return dateDiff;
-      return (timeToMinutes(String(a.time).slice(0, 5)) || 0) - (timeToMinutes(String(b.time).slice(0, 5)) || 0);
-    });
-
-  const scheduleItems = agendaItems.filter((item) => item.stage !== "desfecho_pendente" && item.time && isAvailabilityRelevantStatus(item.status));
   const conflictPairs = [];
-  for (let index = 0; index < scheduleItems.length; index += 1) {
-    for (let nextIndex = index + 1; nextIndex < scheduleItems.length; nextIndex += 1) {
-      const first = scheduleItems[index];
-      const second = scheduleItems[nextIndex];
-      if (first.date !== second.date) continue;
-      const firstStart = timeToMinutes(String(first.time).slice(0, 5));
-      const secondStart = timeToMinutes(String(second.time).slice(0, 5));
-      if (firstStart === null || secondStart === null) continue;
-      const firstEnd = firstStart + (Number(first.duration) || 2) * 60;
-      const secondEnd = secondStart + (Number(second.duration) || 2) * 60;
-      if (!rangesOverlap(firstStart, firstEnd, secondStart, secondEnd)) continue;
-      if (first.id === second.id && first.kind === second.kind) continue;
-      const hasSoldConflict =
+  for (let index = 0; index < agendaItems.length; index += 1) {
+    for (let nextIndex = index + 1; nextIndex < agendaItems.length; nextIndex += 1) {
+      const first = agendaItems[index];
+      const second = agendaItems[nextIndex];
+      if (first.start === null || first.end === null || second.start === null || second.end === null ||
+          first.start >= second.end || second.start >= first.end) continue;
+      const hasSoldConflict = first.closed || second.closed ||
         operationStatuses.has(normalizeProposalStatus(first.status)) || operationStatuses.has(normalizeProposalStatus(second.status));
       conflictPairs.push({
         id: `${first.kind}-${first.id}-${second.kind}-${second.id}`,
@@ -12400,23 +12385,19 @@ function getOperationalAgendaCollections(items = getPipelineItems()) {
         time: first.time,
         severity: hasSoldConflict ? "danger" : "warning",
         primary: first.kind === "proposal" ? first : second,
-        note: `${first.name} e ${second.name} se sobrepõem no mesmo horário.`,
+        note: `${first.name} e ${second.name} se sobrepõem no horário informado.`,
       });
     }
   }
 
-  const loadByDate = agendaItems
-    .filter((item) => item.kind === "proposal" && isAvailabilityRelevantStatus(item.status))
-    .reduce((accumulator, item) => {
-      accumulator[item.date] = (accumulator[item.date] || 0) + 1;
-      return accumulator;
-    }, {});
-  const busiestDay = Object.entries(loadByDate).sort((a, b) => b[1] - a[1])[0];
+  const loadByDate = agendaItems.reduce((accumulator, item) => {
+    accumulator[item.date] = (accumulator[item.date] || 0) + 1;
+    return accumulator;
+  }, {});
+  const busiestDay = Object.entries(loadByDate).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
 
   return {
-    upcoming,
-    planningQueue,
-    conflicts: conflictPairs.slice(0, 6),
+    upcoming, planningQueue, conflicts: conflictPairs, today,
     busiestDay: busiestDay
       ? `${formatDateFromIso(busiestDay[0])} com ${busiestDay[1]} ${busiestDay[1] === 1 ? "registro" : "registros"}`
       : "Sem concentração crítica na agenda.",
@@ -12481,7 +12462,7 @@ function renderOperationsAgenda(items = getPipelineItems()) {
     return;
   }
 
-  const { upcoming, planningQueue, conflicts, busiestDay } = getOperationalAgendaCollections(items);
+  const { upcoming, planningQueue, conflicts, busiestDay, today } = getOperationalAgendaCollections(items);
   if (nodes.operationsAgendaMeta) {
     nodes.operationsAgendaMeta.textContent = `${upcoming.length} próximo(s) · ${planningQueue.length} em preparação · ${conflicts.length} conflito(s) · ${busiestDay}`;
   }
@@ -12489,21 +12470,26 @@ function renderOperationsAgenda(items = getPipelineItems()) {
   const columns = [
     {
       title: "Hoje e amanhã",
-      subtitle: "Execução na janela crítica",
-      items: upcoming.slice(0, 4),
-      empty: "Nenhum evento em execução imediata.",
-      render: (item) =>
-        renderAgendaItemCard(item, {
-          kicker: item.eventDate && startOfDay(item.eventDate).getTime() === startOfDay(new Date()).getTime() ? "Hoje" : "Amanhã",
+      subtitle: "Execução e confirmação urgente",
+      items: upcoming,
+      empty: "Nenhum evento ativo nesta janela.",
+      render: (item) => {
+        const reserved = item.kind === "proposal" && Boolean(eventOps.reservations.some(r =>
+          r.opportunity_id === item.opportunityId && r.proposal_id === item.id && r.status === "confirmed"));
+        return renderAgendaItemCard(item, {
+          kicker: item.date === today ? "Hoje" : "Amanhã",
           value: item.total ? formatMoney(item.total) : getAgendaEventLabel(item),
-          note: `${item.type} · ${item.guests || 0} pax`,
-          footer: CommercialStage.of(item).id==="won" ? "Venda ganha" : "Situação a conferir",
-        }),
+          note: item.closed ? "Conferir prontidão e checklist." : "Conferir aceite, sinal e reserva antes de mobilizar a operação.",
+          footer: (item.closed ? "Venda evidenciada" : "Situação a conferir") +
+            (reserved ? " · reserva registrada" : " · reserva não confirmada nos dados"),
+        });
+      },
     },
     {
       title: "Aguardando planejamento",
       subtitle: "Sinal, saldo e checklist",
       items: planningQueue.slice(0, 5),
+      count: planningQueue.length,
       empty: "Sem fila operacional agora.",
       render: (item) => {
         const progress = getOperationalHandoffProgress(getOperationalHandoffData(state.proposals.find(p => p.id === item.id)).tasks);
@@ -12521,7 +12507,8 @@ function renderOperationsAgenda(items = getPipelineItems()) {
     {
       title: "Conflitos e carga",
       subtitle: busiestDay,
-      items: conflicts,
+      items: conflicts.slice(0, 6),
+      count: conflicts.length,
       empty: "Sem conflito de horário no radar.",
       render: renderConflictCard,
     },
@@ -12533,9 +12520,9 @@ function renderOperationsAgenda(items = getPipelineItems()) {
         <section class="operations-agenda-column">
           <header>
             <span>${escapeHtml(column.title)}</span>
-            <strong>${column.items.length}</strong>
+            <strong>${column.count ?? column.items.length}</strong>
           </header>
-          <small>${escapeHtml(column.subtitle)}</small>
+          <small>${escapeHtml(column.subtitle)}${column.count > column.items.length ? ` · exibindo ${column.items.length} de ${column.count}` : ""}</small>
           <div class="operations-agenda-list">
             ${column.items.length ? column.items.map((item) => column.render(item)).join("") : `<p class="agenda-empty">${escapeHtml(column.empty)}</p>`}
           </div>

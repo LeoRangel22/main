@@ -43,21 +43,22 @@
       const commercial=['Comercial','Venda'].includes(track);
       const conflict=track==='Agenda' && task.priority>=96;
       const invalid= commercial && due>=start;
+      const startedToday=commercial&&Number.isFinite(start)&&item.date===today(new Date(now))&&start<=now;
       const pending=item.snapshot?.pagamentoSinal?.validacaoPendente===true || item.hasSignalProof;
       const response=task.incoming || ['alteracao','cancelar'].includes(item.clientResponse);
       const lateLead=item.kind==='request' && !item.firstReplySentAt &&
         businessMinutes(Date.parse(item.createdAt),now,policy)>=(policy.replyMinutes??120);
       const cadence= commercial && Number.isFinite(due) && today(new Date(due))===today(new Date(now));
-      const layer=invalid || conflict || (commercial && days>=0 && days<=2) ? 1 :
+      const layer=startedToday || invalid || conflict || (commercial && days>=0 && days<=2) ? 1 :
         response ? 2 : lateLead ? 3 :
         pending || (item.clientResponse==='confirmar' && Date.parse(item.snapshot?.event?.signalDeadlineAt)<=now+864e5) ? 4 :
         commercial && days>=0 && days<=15 && ['proposta_enviada','negociacao'].includes(item.status) ? 5 :
         cadence ? 6 : 7;
       const expected=item.contribution!=null && item.probability!=null ? item.contribution*item.probability : Number(item.total)||0;
-      const override=invalid && start<=now ? {title:'Apurar evento iniciado',note:'Confira realização, reserva e sinal antes de qualquer contato.'} :
+      const override=(startedToday || invalid && start<=now) ? {title:'Apurar evento iniciado',note:'Confira realização, reserva e sinal antes de qualquer contato.'} :
         invalid ? {title:'Corrigir prazo de retorno',note:'O retorno está marcado no início ou depois do início do evento.'} :
         scheduled&&!task.reasonCode&&!response ? {title:scheduled.label,note:scheduled.note} : {};
-      if(invalid) reasonCodes.push('after_start');
+      if(invalid||startedToday) reasonCodes.push('after_start');
       return {...task,...override,plan,layer,expected,due:Number.isFinite(due)?due:Infinity,
         opened:layer===6 && item.views24h>=2 ? 1 : 0,reasonCodes,reasons:reasons.filter(Boolean),
         priority:layer===1?110:(scheduled&&!task.reasonCode?10:task.priority+boost)+(plan.overdue?24:0)+(!plan.owner?14:0)};
@@ -445,6 +446,7 @@ function getActionTasks(items = getPipelineItems()) {
     for (let nextIndex = index + 1; nextIndex < scheduleItems.length; nextIndex += 1) {
       const first = scheduleItems[index];
       const second = scheduleItems[nextIndex];
+      if (first.opportunityId && first.opportunityId === second.opportunityId) continue;
       if (first.date !== second.date) continue;
       const firstStart = timeToMinutes(String(first.time).slice(0, 5));
       const secondStart = timeToMinutes(String(second.time).slice(0, 5));
