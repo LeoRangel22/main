@@ -205,7 +205,8 @@ function renderEventOperations() {
   if(!eventOps.loadedFor&&!eventOps.loading&&!eventOps.error)queueMicrotask(loadEventOperations);
   if(!QA_MODE)void loadOpsExecution();
   const items=getOpsItems(),open=getOpsWorkItems(),c=getOpsCoverage(),selected=items.find((i)=>i.opportunityId===eventOps.opportunity),expanded=root.querySelector("details")?.open||false;
-  root.innerHTML=`<details ${expanded?"open":""}><summary><strong>Central comercial</strong><span>${c.unassigned} sem responsável · ${c.unplanned} sem próximo contato</span></summary><div class="event-ops-content"><nav aria-label="Central comercial">${[["execution","Executar agora"],["pending","Pendências"],["journey","Jornada e piloto"],["closure","Desfechos e operação"],["metrics","Resultados"],["payments","Pagamentos"],["production","Produção"],["inbox","Conversas"],["sends","Envios"],["channels","Canais"],["reservations","Reservas"]].map(([id,label])=>`<button class="secondary" type="button" data-ops-tab="${id}" aria-pressed="${eventOps.tab===id}">${label}</button>`).join("")}<a class="secondary" href="./aditivos.html">Aditivos</a><button class="secondary" type="button" data-ops-refresh>Atualizar</button></nav><p role="status">${escapeHtml(eventOps.error||(eventOps.loading?"Atualizando…":"Dados compartilhados. Consulte Canais para verificar a integração e os retornos reais."))}</p>
+  root.innerHTML=`<details ${expanded?"open":""}><summary><strong>Central comercial</strong><span>${c.unassigned} sem responsável · ${c.unplanned} sem próximo contato</span></summary><div class="event-ops-content"><nav aria-label="Central comercial">${[["execution","Executar agora"],["recovery","Recuperar carteira"],["control","Conferir reservas"],["pending","Pendências"],["journey","Jornada e piloto"],["closure","Desfechos e operação"],["metrics","Resultados"],["payments","Pagamentos"],["production","Produção"],["inbox","Conversas"],["sends","Envios"],["channels","Canais"],["reservations","Reservas"]].map(([id,label])=>`<button class="secondary" type="button" data-ops-tab="${id}" aria-pressed="${eventOps.tab===id}">${label}</button>`).join("")}<a class="secondary" href="./aditivos.html">Aditivos</a><button class="secondary" type="button" data-ops-refresh>Atualizar</button></nav><p role="status">${escapeHtml(eventOps.error||(eventOps.loading?"Atualizando…":"Dados compartilhados. Consulte Canais para verificar a integração e os retornos reais."))}</p>
+  ${["recovery","control"].includes(eventOps.tab)?renderReviewQueue(items,eventOps.tab):""}
   ${eventOps.tab==="execution"?renderOpsExecution(items):""}
   ${eventOps.tab==="pending"?`<div class="event-ops-metrics"><span>${c.total} eventos ativos · comercial e operação</span><span>${c.overdue} prazos vencidos</span><span>Primeira resposta: ${c.samples?`${formatResponseTime(c.median)} mediana · ${formatResponseTime(c.p90)} P90 · ${c.samples} registros`:"sem registros"}</span></div><small>Tempo corrido desde a entrada, apenas contatos registrados; não limitado ao horário de atendimento.</small><button class="secondary" type="button" data-ops-all>Selecionar pendências</button><div class="event-ops-list">${open.filter((i)=>!getTaskPlan(i).owner||!getTaskPlan(i).due||getTaskPlan(i).overdue||getOpsIncoming(i)||Boolean(i.date&&i.date<=new Date(Date.now()+7*864e5).toLocaleDateString("en-CA",{timeZone:"America/Sao_Paulo"}))).map((i)=>`<label class="event-ops-row"><input type="checkbox" data-ops-select value="${escapeHtml(i.opportunityId)}"/><span><strong>${escapeHtml(i.name)}</strong><small>${escapeHtml(i.date||"Data a definir")} · ${escapeHtml(getTaskPlan(i).owner||"Sem responsável")} · ${escapeHtml(getOpsIncoming(i)?"Resposta recebida":getTaskPlan(i).action)}</small></span><button class="secondary" type="button" data-ops-work="${escapeHtml(i.opportunityId)}">Revisar evento</button></label>`).join("")||"<p>Nenhuma pendência neste recorte.</p>"}</div><button class="primary" type="button" data-ops-bulk>Planejar selecionadas</button><p>Classifique os eventos passados no histórico com os resultados confirmados pela equipe.</p>`:""}
   ${eventOps.tab==="closure"?renderOpsClosureReview(items):""}
@@ -445,6 +446,10 @@ async function showOpsDiscountApproval(proposalId){
  });
 }
 async function handleEventOpsClick(e) {
+  const reviewFilter=e.target.closest('[data-review-filter]');
+  if(reviewFilter){eventOps.reviewFilter=reviewFilter.dataset.reviewFilter;eventOps.tab='recovery';renderEventOperations();return;}
+  const inspectReview=e.target.closest('[data-review-open]');
+  if(inspectReview){eventOps.opportunity=inspectReview.dataset.reviewOpen;eventOps.tab='journey';renderEventOperations();return;}
   const journeySignal=e.target.closest('[data-ops-journey-signal]');if(journeySignal){journeySignal.disabled=true;try{await validateOpsSignal(journeySignal.dataset.opsJourneySignal,{revalidateLegacy:true});await loadOpsJourneyEvidence(journeySignal.dataset.opsJourneySignal,{force:true});}catch(error){showToast(error.message);}finally{journeySignal.disabled=false;}return;}
   const journeyReservation=e.target.closest('[data-ops-journey-reserve]');if(journeyReservation){try{await showOpsReservationConfirmation(journeyReservation.dataset.opsJourneyReserve);}catch(error){showToast(error.message);}return;}
   if(e.target.closest("[data-ops-diagnose]")){void loadOpsChannelDiagnostics({request:true});renderEventOperations();return;}
@@ -595,4 +600,64 @@ function renderOpsCommunicationExceptions(){
  const select=(key,label,options)=>`<label>${label}<select aria-label="${escapeHtml(label)}" data-ops-exception-filter="${key}">${options.map(([v,t])=>`<option value="${escapeHtml(v)}" ${(f[key]||'all')===v?'selected':''}>${escapeHtml(t)}</option>`).join('')}</select></label>`;
  const rows=all.filter(x=>(!f.channel||f.channel==='all'||x.row.channel===f.channel)&&(!f.category||f.category==='all'||x.category===f.category)&&(!f.version||f.version==='all'||x.version===f.version)&&(!f.age||f.age==='all'||x.age!==null&&x.age>=Number(f.age))&&(!f.owner||f.owner==='all'||(x.owner||'unassigned')===f.owner));
  return `<section aria-label="Central de exceções de comunicação"><h3>Central de exceções de comunicação</h3><p>Leitura dos ${all.length} envios carregados no painel; pode não cobrir todo o histórico. Aceito não significa entregue. Nenhuma ação desta central reenvia mensagens.</p><div class="event-ops-toolbar">${select('channel','Canal',[['all','Todos'],['email','E-mail'],['whatsapp','WhatsApp']])}${select('category','Situação',[['all','Todas'],...Object.entries(labels)])}${select('version','Revisão',[['all','Todas'],['current','Atual'],['other','Outra revisão'],['unknown','Vínculo incompleto']])}${select('age','Idade',[['all','Qualquer idade'],['24','24 horas ou mais'],['168','7 dias ou mais']])}${select('owner','Responsável',[['all','Todos'],['unassigned','Sem responsável'],...[...new Set(all.map(x=>x.owner).filter(Boolean))].sort().map(x=>[x,x])])}</div><p role="status">${rows.length} no filtro · ${all.filter(x=>x.category!=='confirmed').length} exceções no recorte. Atualize o painel para consultar registros novos.</p><div class="event-ops-list">${rows.map(x=>`<article class="event-ops-row" data-communication-state="${x.category}"><span><strong>${escapeHtml(x.name)} · ${escapeHtml(x.row.channel)}</strong><small>${escapeHtml(labels[x.category])} · ${escapeHtml(opsMessageStatus(x.row))}</small><small>Revisão ${x.revision??'não identificada'} · ${x.age===null?'idade desconhecida':x.age+' h'} · ${escapeHtml(x.owner||'Sem responsável')}</small><small>Envio: ${escapeHtml(x.row.id)} · Referência: ${escapeHtml(x.row.provider_id||'ausente')}</small><small>Última consulta de entrega: ${x.row.delivery_checked_at?escapeHtml(formatSavedAt(x.row.delivery_checked_at)):'não registrada'}</small><p>${escapeHtml(actions[x.category])}</p>${x.canOpen?`<button type="button" class="secondary" data-ops-work="${escapeHtml(x.row.opportunity_id)}">Conferir evento</button>`:''}</span></article>`).join('')||'<p>Nenhum envio neste filtro. Isso não comprova ausência de exceções fora do recorte.</p>'}</div></section>`;
+}
+
+// A conferência usa apenas a carteira já carregada. Nenhum contato ou gravação.
+function buildReviewQueue(items,ops,proposals,views,planFor,now=new Date()){
+ const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(now);
+ const rows=[],seen=new Set();
+ for(const i of items){
+  const id=i.opportunityId;
+  if(!id||seen.has(id)||i.isCurrentVersion===false||['cancelado','perdido','realizado','pos_venda'].includes(i.status))continue;
+  seen.add(id);
+  const p=i.kind==='proposal'?proposals.find(p=>p.id===i.id):null;
+  const plan=planFor(i),past=!!i.date&&i.date<day,today=i.date===day;
+  const paid=i.snapshot?.pagamentoSinal,proof=!!(paid||i.hasSignalProof||i.hasRemainingPayment||i.hasRemainingProof);
+  const operation=proof||['confirmado','pagamento_final','planejamento','evento_proximo'].includes(i.status);
+  const sent=!!i.sentAt&&!i.isDraft,expired=!!p?.public_token_revoked_at||Date.parse(i.linkExpiresAt)<=+now;
+  const viewed=!!p&&(views||[]).some(v=>v.proposta_id===i.id&&(!v.first_viewed_at||!i.sentAt||Date.parse(v.first_viewed_at)>=Date.parse(i.sentAt)));
+  const sentRows=p?ops.outbox.filter(r=>r.proposal_id===i.id&&(!p.revision||r.reviewed_revision==p.revision)):[];
+  const delivered=sentRows.some(r=>['delivered','read'].includes(r.delivery_status));
+  const evidence=viewed?'Visualização registrada':delivered?'Entrega registrada, sem visualização':sent?'Envio registrado, entrega não comprovada':'Sem envio confirmado';
+  const reservation=p&&ops.reservations.find(r=>r.opportunity_id===id&&r.proposal_id===i.id&&r.status==='confirmed');
+  const hand=p&&ops.handoffs.find(h=>h.opportunity_id===id&&h.proposal_id===i.id&&h.status==='active');
+  const tasks=hand?ops.handoffTasks.filter(t=>t.opportunity_id===id&&Number(t.source_version)===Number(hand.version)):[];
+  const pending=tasks.filter(t=>t.status!=='done'||!t.acknowledged_at).length;
+  const unassigned=tasks.filter(t=>t.status!=='done'&&!String(t.responsible_name||'').trim()).length;
+  const flags=[];
+  if(!i.date)flags.push('Sem data');
+  if(plan.overdue)flags.push('Ação vencida');
+  if(!plan.due)flags.push('Sem prazo');
+  if(!plan.owner)flags.push('Sem responsável comercial');
+  if(expired)flags.push('Link vencido ou revogado');
+  if(operation||hand){
+   if(!reservation)flags.push('Reserva desta versão não confirmada nos dados carregados');
+   if(!hand||!tasks.length)flags.push('Sem checklist ativo desta versão');
+   if(hand?.changes_pending)flags.push('Revisão operacional pendente');
+   if(pending)flags.push(pending+' tarefas pendentes ou sem ciência');
+   if(unassigned)flags.push(unassigned+' tarefas sem responsável nominal');
+   if(proof)flags.push(i.auditedSignal?'Sinal auditado no sistema':'Conferir registro financeiro antes de qualquer cobrança');
+  }
+  const reply=!!i.clientResponse||ops.messages.some(m=>m.opportunity_id===id&&m.direction==='inbound'&&(!i.sentAt||Date.parse(m.occurred_at)>=Date.parse(i.sentAt)));
+  const blocked=reply||i.pendingDraftId||i.isDraft||i.dashboardEvidencePending||i.expired||i.possibleDuplicate;
+  const action=past?'Conferir desfecho com a equipe, sem encerrar automaticamente':!i.date?'Validar data com a equipe':operation?'Conferir pagamento, reserva, capacidade e responsáveis':today?'Conferir aceite com a equipe antes de mobilizar a operação':blocked?'Revisar resposta, versão e histórico':expired?'Revisar validade antes de oferecer novo acesso':!sent?'Verificar atendimento inicial':viewed?'Revisar retorno do cliente':'Conferir recebimento pelo canal original';
+  const priority=past?4:today?0:!i.date?3:operation&&!reservation?1:plan.overdue?2:3;
+  const deadline=past||!i.date?'Na revisão da carteira':today?'Agora':plan.overdue||operation&&!reservation?'Hoje, antes do evento':plan.due?'Até '+new Date(plan.due).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}):'Hoje';
+  const draft=!operation&&!blocked&&sent&&!expired&&i.date>day&&plan.overdue&&['proposta_enviada','negociacao'].includes(i.status)?
+   (viewed?'Olá! Ficou alguma dúvida sobre a proposta do evento? Posso ajudar a ajustar o formato ou o cardápio.':'Olá! Você conseguiu receber a proposta do evento? Posso ajudar se precisar de alguma informação.'):'';
+  rows.push({i,plan,flags,evidence,draft,action,priority,deadline,past,operation:operation||!!hand,expired,viewed,reserved:!!reservation});
+ }
+ return rows.sort((a,b)=>a.priority-b.priority||String(a.i.date||'').localeCompare(String(b.i.date||'')));
+}
+function renderReviewQueue(items,mode){
+ if(eventOps.loading||eventOps.error||!eventOps.loadedFor||eventOps.loadedFor!==state.session?.user?.id)return '<p role="status">Aguardando dados atualizados desta conta. Use Atualizar se necessário.</p>';
+ const all=buildReviewQueue(items,eventOps,state.proposals,state.proposalViews,getTaskPlan);
+ const filters={late:['Ações vencidas',x=>x.plan.overdue&&!x.past],operations:['Reservas e operação',x=>x.operation&&!x.past],links:['Links vencidos',x=>x.expired&&!x.past],missing:['Sem data',x=>!x.i.date],history:['Datas passadas',x=>x.past],active:['Carteira atual',x=>!x.past]};
+ const key=mode==='control'?'operations':eventOps.reviewFilter||'late';
+ const rows=all.filter(filters[key][1]);
+ const esc=v=>escapeHtml(String(v??''));
+ return '<section class="review-panel" style="min-width:0;overflow-wrap:anywhere"><h3>Conferência da carteira</h3><p>Somente leitura. Uma oportunidade pode aparecer em mais de um filtro. Nenhum rascunho é enviado.</p><div style="display:flex;gap:8px;flex-wrap:wrap">'+Object.entries(filters).map(([k,[label,f]])=>'<button type="button" style="min-height:44px;white-space:normal" aria-pressed="'+(k===key)+'" class="'+(k===key?'primary':'secondary')+'" data-review-filter="'+k+'">'+label+' · '+all.filter(f).length+'</button>').join('')+'</div><h4>'+filters[key][0]+' · '+rows.length+'</h4>'+
+ (rows.length?rows.map(({i,plan,action,flags,deadline,evidence,draft,reserved})=>'<details style="border-top:1px solid #b9c9c8;padding:12px 0"><summary style="display:block;white-space:normal;cursor:pointer"><strong>'+esc(i.date?i.date.split('-').reverse().join('/'):'Sem data')+' · '+esc(i.name)+'</strong><br>'+esc(i.type)+' · '+esc(action)+'</summary><p>'+esc(evidence)+' · '+(reserved?'Reserva confirmada para esta versão':'Verificar agenda')+'</p><p>'+esc(flags.join(' · ')||'Sem alertas adicionais')+'</p><p>Responsável comercial · '+esc(plan.owner||'A definir')+'<br>Prazo sugerido · '+esc(deadline)+'</p>'+
+ (draft?'<p><b>Rascunho para revisão</b><br>'+esc(draft)+'</p>':'')+
+ '<button type="button" class="secondary" style="min-height:44px;white-space:normal" data-review-open="'+esc(i.opportunityId)+'">Conferir jornada</button></details>').join(''):'<p>Nenhum caso neste filtro.</p>')+'</section>';
 }
