@@ -125,7 +125,15 @@ async function requestOpsDraftApproval(item, proposal, channel, destination, mes
   showToast('Solicitação registrada em Aprovações. O pedido não envia a mensagem ao cliente.');
 }
 
-function getOpsItems() { const seen = new Set(); return getPipelineItems().filter((i) => i.opportunityId && !seen.has(i.opportunityId) && seen.add(i.opportunityId)); }
+function getOpsItems() {
+ const selected=new Map();
+ for(const item of getPipelineItems()){
+  if(!item.opportunityId)continue;
+  const prior=selected.get(item.opportunityId);
+  if(!prior||prior.kind==='request'&&item.kind==='proposal')selected.set(item.opportunityId,item);
+ }
+ return [...selected.values()];
+}
 function getOpsOpenItems() { const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date()); return getOpsItems().filter((i) => ["lead_recebido", "proposta_pronta", "proposta_enviada", "negociacao"].includes(i.status) && (!i.date || i.date >= today)); }
 function getOpsWorkItems() {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
@@ -618,13 +626,14 @@ function opsCommunicationExceptions(outbox, proposals, opportunities, now=Date.n
   const proposal=proposals.find(p=>p.id===row.proposal_id);
   const opportunity=opportunities.find(o=>o.id===row.opportunity_id);
   const revision=Number.isSafeInteger(row.reviewed_revision)&&row.reviewed_revision>0?row.reviewed_revision:null;
-  const version=!proposal||revision===null?'unknown':proposal.is_current===true&&Number(proposal.revision)===revision?'current':'other';
+  const linked=Boolean(proposal&&opportunity&&proposal.oportunidade_id===opportunity.id);
+   const version=!linked||revision===null?'unknown':proposal.is_current===true&&Number(proposal.revision)===revision?'current':'other';
   const delivery=row.delivery_status||row.status;
   const confirmed=['delivered','read'].includes(delivery);
   const paused=row.status==='paused'&&!row.delivery_status&&!row.provider_id&&!row.provider_reference;
    const category=paused?'paused':delivery==='failed'||row.status==='failed'?'failed':delivery==='uncertain'||row.status==='uncertain'?'uncertain':row.status==='sending'?'sending':version==='unknown'?'unlinked':version==='other'?'revision':!confirmed?'receipt':'confirmed';
   const age=Number.isFinite(Date.parse(row.created_at))?Math.max(0,Math.floor((now-Date.parse(row.created_at))/3600000)):null;
-  return {row,revision,version,category,age,destination:opsHistoricalDestination(row),diagnostic:opsHistoricalDiagnostic(row),owner:opportunity?.responsavel_email||proposal?.responsavel_email||'',name:proposal?.cliente_nome||'Proposta não carregada',canOpen:Boolean(opportunity&&proposal&&proposal.oportunidade_id===opportunity.id)};
+  return {row,revision,version,category,age,destination:opsHistoricalDestination(row),diagnostic:opsHistoricalDiagnostic(row),owner:linked?(opportunity.responsavel_email||proposal.responsavel_email||''):'',name:linked?(proposal.cliente_nome||'Proposta'):'Vínculo a conferir',canOpen:linked};
  });
 }
 function renderOpsCommunicationExceptions(){
@@ -633,7 +642,7 @@ function renderOpsCommunicationExceptions(){
  const all=opsCommunicationExceptions(eventOps.outbox,state.proposals,state.opportunities),f=eventOps.exceptionFilters||{};
  const select=(key,label,options)=>`<label>${label}<select aria-label="${escapeHtml(label)}" data-ops-exception-filter="${key}">${options.map(([v,t])=>`<option value="${escapeHtml(v)}" ${(f[key]||'all')===v?'selected':''}>${escapeHtml(t)}</option>`).join('')}</select></label>`;
  const rows=all.filter(x=>(!f.channel||f.channel==='all'||x.row.channel===f.channel)&&(!f.category||f.category==='all'||x.category===f.category)&&(!f.version||f.version==='all'||x.version===f.version)&&(!f.age||f.age==='all'||x.age!==null&&x.age>=Number(f.age))&&(!f.owner||f.owner==='all'||(x.owner||'unassigned')===f.owner));
- return `<section aria-label="Central de exceções de comunicação"><h3>Central de exceções de comunicação</h3><p>Leitura dos ${all.length} envios carregados no painel; pode não cobrir todo o histórico. Aceito não significa entregue. Nenhuma ação desta central reenvia mensagens.</p><div class="event-ops-toolbar">${select('channel','Canal',[['all','Todos'],['email','E-mail'],['whatsapp','WhatsApp']])}${select('category','Situação',[['all','Todas'],...Object.entries(labels)])}${select('version','Revisão',[['all','Todas'],['current','Atual'],['other','Outra revisão'],['unknown','Vínculo incompleto']])}${select('age','Idade',[['all','Qualquer idade'],['24','24 horas ou mais'],['168','7 dias ou mais']])}${select('owner','Responsável',[['all','Todos'],['unassigned','Sem responsável'],...[...new Set(all.map(x=>x.owner).filter(Boolean))].sort().map(x=>[x,x])])}</div><p role="status">${rows.length} no filtro · ${all.filter(x=>x.category!=='confirmed').length} exceções no recorte. Atualize o painel para consultar registros novos.</p><div class="event-ops-list">${rows.map(x=>`<article class="event-ops-row" data-communication-state="${x.category}"><span><strong>${escapeHtml(x.name)} · ${escapeHtml(x.row.channel)}</strong><small>${escapeHtml(labels[x.category])} · ${escapeHtml(opsMessageStatus(x.row))}</small><small>Revisão ${x.revision??'não identificada'} · ${x.age===null?'idade desconhecida':x.age+' h'} · ${escapeHtml(x.owner||'Sem responsável')}</small><small>Envio: ${escapeHtml(x.row.id)} · Referência: ${escapeHtml(x.row.provider_id||'ausente')}</small>${['paused','failed','uncertain'].includes(x.category)?`<small>Destino histórico: ${escapeHtml(x.destination)}</small><small>Diagnóstico: ${escapeHtml(x.diagnostic)}</small>`:''}<small>Última consulta de entrega: ${x.row.delivery_checked_at?escapeHtml(formatSavedAt(x.row.delivery_checked_at)):'não registrada'}</small><p>${escapeHtml(actions[x.category])}</p>${x.canOpen?`<button type="button" class="secondary" data-ops-work="${escapeHtml(x.row.opportunity_id)}">Conferir evento</button>`:''}</span></article>`).join('')||'<p>Nenhum envio neste filtro. Isso não comprova ausência de exceções fora do recorte.</p>'}</div></section>`;
+ return `<section aria-label="Central de exceções de comunicação"><h3>Central de exceções de comunicação</h3><p>Leitura dos ${all.length} envios carregados no painel; pode não cobrir todo o histórico. Aceito não significa entregue. Nenhuma ação desta central reenvia mensagens.</p><div class="event-ops-toolbar">${select('channel','Canal',[['all','Todos'],['email','E-mail'],['whatsapp','WhatsApp']])}${select('category','Situação',[['all','Todas'],...Object.entries(labels)])}${select('version','Revisão',[['all','Todas'],['current','Atual'],['other','Outra revisão'],['unknown','Vínculo incompleto']])}${select('age','Idade',[['all','Qualquer idade'],['24','24 horas ou mais'],['168','7 dias ou mais']])}${select('owner','Responsável',[['all','Todos'],['unassigned','Sem responsável'],...[...new Set(all.map(x=>x.owner).filter(Boolean))].sort().map(x=>[x,x])])}</div><p role="status">${rows.length} no filtro · ${all.filter(x=>x.category!=='confirmed').length} exceções no recorte. Atualize o painel para consultar registros novos.</p><div class="event-ops-list">${rows.map(x=>`<article class="event-ops-row" data-communication-state="${x.category}"><span><strong>${escapeHtml(x.name)} · ${escapeHtml(x.row.channel)}</strong><small>${escapeHtml(labels[x.category])} · ${escapeHtml(opsMessageStatus(x.row))}</small><small>Revisão ${x.revision??'não identificada'} · ${x.version==='unknown'?'Vínculo incompleto':x.version==='other'?'Outra revisão':'Revisão atual'} · ${x.age===null?'idade desconhecida':x.age+' h'} · ${escapeHtml(x.owner||'Sem responsável')}</small><small>Envio: ${escapeHtml(x.row.id)} · Referência: ${escapeHtml(x.row.provider_id||'ausente')}</small>${['paused','failed','uncertain'].includes(x.category)?`<small>Destino histórico: ${escapeHtml(x.destination)}</small><small>Diagnóstico: ${escapeHtml(x.diagnostic)}</small>`:''}<small>Última consulta de entrega: ${x.row.delivery_checked_at?escapeHtml(formatSavedAt(x.row.delivery_checked_at)):'não registrada'}</small><p>${escapeHtml(actions[x.category])}</p>${x.canOpen?`<button type="button" class="secondary" data-ops-work="${escapeHtml(x.row.opportunity_id)}">Conferir evento</button>`:''}</span></article>`).join('')||'<p>Nenhum envio neste filtro. Isso não comprova ausência de exceções fora do recorte.</p>'}</div></section>`;
 }
 
 // A conferência usa apenas a carteira já carregada. Nenhum contato ou gravação.
@@ -645,7 +654,7 @@ function buildReviewQueue(items,ops,proposals,views,planFor,now=new Date()){
   const id=i.opportunityId;
   if(!id||seen.has(id)||i.isCurrentVersion===false||['cancelado','perdido','realizado','pos_venda','sem_retorno'].includes(i.status))continue;
   seen.add(id);
-  const p=i.kind==='proposal'?proposals.find(p=>p.id===i.id):null;
+  const p=i.kind==='proposal'?proposals.find(p=>p.id===i.id&&p.oportunidade_id===id):null;
   const plan=planFor(i),past=!!i.date&&i.date<day,today=i.date===day,critical=today||i.date===tomorrow;
   const paid=i.snapshot?.pagamentoSinal,proof=!!(paid||i.hasSignalProof||i.hasRemainingPayment||i.hasRemainingProof);
   const operation=proof||['confirmado','pagamento_final','planejamento','evento_proximo'].includes(i.status);
@@ -654,7 +663,7 @@ function buildReviewQueue(items,ops,proposals,views,planFor,now=new Date()){
   const viewed=!!p&&sent&&(views||[]).some(v=>v.proposta_id===i.id&&
    [v.created_at,v.last_view_at,v.first_view_at,v.first_viewed_at].some(at=>Date.parse(at)>=sentAt&&Date.parse(at)<=+now));
   const revision=Number(p?.revision);
-  const sentRows=p&&Number.isSafeInteger(revision)&&revision>0?ops.outbox.filter(r=>r.proposal_id===i.id&&Number(r.reviewed_revision)===revision):[];
+  const sentRows=p&&Number.isSafeInteger(revision)&&revision>0?ops.outbox.filter(r=>r.proposal_id===i.id&&r.opportunity_id===id&&Number(r.reviewed_revision)===revision):[];
   const delivered=sentRows.some(r=>['delivered','read'].includes(r.delivery_status));
   const evidence=viewed?'Visualização registrada':delivered?'Entrega registrada, sem visualização':sent?'Envio registrado, entrega não comprovada':'Sem envio confirmado';
   const reservation=p&&ops.reservations.find(r=>r.opportunity_id===id&&r.proposal_id===i.id&&r.status==='confirmed');

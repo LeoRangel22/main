@@ -59,3 +59,16 @@ test('Communication exceptions distinguish a pause from an accepted attempt, and
  assert.match(html,/Destino histórico: historical@example.test/);assert.match(html,/Diagnóstico: Provedor recusou a tentativa/);
  assert(!html.includes('current@example.test'));assert(!html.includes('synthetic_private_value'));assert(!html.includes('<script>'));
 });
+
+test('A contradictory historical association cannot expose the name or open the wrong event',()=>{
+ const c=vm.createContext({});
+ vm.runInContext(slice(ops,'function opsHistoricalDestination(','function renderOpsCommunicationExceptions('),c);
+ const row={id:'s',proposal_id:'p',opportunity_id:'other',reviewed_revision:2,status:'accepted',delivery_status:'delivered',channel:'email'};
+ const r=c.opsCommunicationExceptions([row],[{id:'p',oportunidade_id:'correct',cliente_nome:'wrong-name',revision:2,is_current:true}],[{id:'other',responsavel_email:'wrong-owner'}])[0];
+ assert.equal(r.category,'unlinked');assert.equal(r.version,'unknown');assert.equal(r.name,'Vínculo a conferir');assert.equal(r.owner,'');assert(!r.canOpen);
+});
+test('Operations chooses the existing proposal over a duplicate request in the same opportunity',()=>{
+ const c=vm.createContext({getPipelineItems:()=>[{kind:'request',id:'lead',opportunityId:'o'},{kind:'proposal',id:'proposal',opportunityId:'o'},{kind:'request',id:'other',opportunityId:'x'}]});
+ vm.runInContext(slice(ops,'function getOpsItems(','function getOpsOpenItems('),c);
+ assert.deepEqual(Array.from(c.getOpsItems(),i=>i.id),['proposal','other']);
+});

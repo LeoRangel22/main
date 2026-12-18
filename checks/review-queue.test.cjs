@@ -3,14 +3,14 @@ const code=fs.readFileSync('event-operations.js','utf8').split('// A conferênci
 const ctx={};vm.runInNewContext('// '+code,ctx);
 const item={name:'Teste',opportunityId:'o',kind:'proposal',status:'negociacao',id:'p',date:'2027-01-02',sentAt:'2026-12-01',snapshot:{}};
 const ops={reservations:[],handoffs:[],handoffTasks:[],outbox:[],messages:[]};
-const run=(over={},o={},v=[])=>ctx.buildReviewQueue([{...item,...over}],{...ops,...o},[{id:'p',revision:2}],v,()=>({overdue:true}),new Date('2026-12-18T12:00Z'))[0];
+const run=(over={},o={},v=[])=>ctx.buildReviewQueue([{...item,...over}],{...ops,...o},[{id:'p',revision:2,oportunidade_id:'o'}],v,()=>({overdue:true}),new Date('2026-12-18T12:00Z'))[0];
 test('Recuperação é somente leitura e exige proposta atual',()=>{
  assert(run().draft);assert(!run({isCurrentVersion:false}));assert(!run({status:'perdido'}));
  assert(run({}, {},[{proposta_id:'p',created_at:'2026-12-02T10:00Z'}]).viewed);
  assert(!run({}, {},[{proposta_id:'p'}]).viewed);
  assert(!run({}, {},[{proposta_id:'p',first_view_at:'2026-11-30T10:00Z',created_at:'2026-11-30T11:00Z'}]).viewed);
  assert(!run({}, {},[{proposta_id:'other',created_at:'2026-12-02T10:00Z'}]).viewed);
- assert.equal(run({}, {outbox:[{proposal_id:'p',reviewed_revision:1,delivery_status:'delivered'}]}).evidence,'Envio registrado, entrega não comprovada')
+ assert.equal(run({}, {outbox:[{proposal_id:'p',opportunity_id:'o',reviewed_revision:1,delivery_status:'delivered'}]}).evidence,'Envio registrado, entrega não comprovada')
 });
 test('Suprimir novo contato nos casos protegidos',()=>{
  for(const change of [{date:''},{date:'2026-12-18'},{date:'2026-12-19'},{date:'2026-12-16'},{linkExpiresAt:'2026-12-09'},{clientResponse:'confirmar'},{isDraft:true},{snapshot:{pagamentoSinal:{valor:9180}}},{possibleDuplicate:true},{status:'confirmado'}])assert.equal(run(change).draft,'')
@@ -32,5 +32,9 @@ test('Hoje e amanhã exige conferência mesmo sem etapa operacional',()=>{
 });
 test('Comprovante de outra revisão ou sem número não comprova entrega',()=>{
  for(const reviewed_revision of [null,1,3])assert.notEqual(run({}, {outbox:[{proposal_id:'p',reviewed_revision,delivery_status:'delivered'}]}).evidence,'Entrega registrada, sem visualização');
- assert.equal(run({}, {outbox:[{proposal_id:'p',reviewed_revision:2,delivery_status:'delivered'}]}).evidence,'Entrega registrada, sem visualização');
+ assert.equal(run({}, {outbox:[{proposal_id:'p',opportunity_id:'o',reviewed_revision:2,delivery_status:'delivered'}]}).evidence,'Entrega registrada, sem visualização');
+});
+
+test('Entrega com oportunidade diferente não é atribuída à proposta atual',()=>{
+ assert.notEqual(run({}, {outbox:[{proposal_id:'p',opportunity_id:'other',reviewed_revision:2,delivery_status:'delivered'}]}).evidence,'Entrega registrada, sem visualização');
 });
