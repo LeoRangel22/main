@@ -1,5 +1,5 @@
 {
-  "commit": "966704abb260fb4bedc97358617cee10109497bd",
+  "commit": "e3f431ad7919d425b2db72a096c0f07bd9b9e80a",
   "schemaHead": "20261213233000_event_margin_review.sql",
   "supabaseVersion": "2.57.4",
   "assets": {
@@ -24,7 +24,7 @@
     "aditivos.js": "bd917e4792c3b1d8d9afff977e1454ed41f3570811945b8fccab80f065761775",
     "amendment-ui.js": "9a74eae2250de13a35378d2aa4beceb1fb25f81c0023db28086674f3ee6e30f4",
     "amendment.css": "2d1c75bf1432f318407aaba95c52850c4d0803926b533cc2419e960d898b5ffb",
-    "index.html": "0e59d271e42672218c6f6790eadfdbbea476c934c6e1129f5ad9bf478b183c03",
+    "index.html": "14b5504e193179af2101eb6e1f374bbba6b23e1d3583264d2157b60065b429f0",
     "aprovacoes.html": "a821d0dec554a28be5f122c68b169697ae7711e6e0e2e5f7bbaf1b35394d80d0",
     "aprovacoes.js": "44967ae560174a8ebb65bbecd1ed7ca46fd380644ce94a8a44f04a8232c9d93b",
     "approval-config.js": "4067d25492a129f829e7626027946cbbb63b704a16ca7151b5a5fc58b626d310",
@@ -39,7 +39,7 @@
     "styles.css": "57c1dbd312a8648f203534118aeef72ee3697f80bd40b3a0d6ab15a470beb682",
     "app.js": "0ad349ea17ac41f5e0d2559b905ad1f065b60e9e9c738d49545e967648669e8e",
     "event-readiness.js": "b5319f058714940d211ffc623e78509c9e23f04fb4a16ed4bebbd5d900e738e1",
-    "event-operations.js": "c075f41e63c76698c5e0869f67b679310f1a39441fea64d0b7b85334d9f5c575",
+    "event-operations.js": "1bb45c36e42fc93b211c32c51e39bc2aac97dccd0b75ccae426351fd0fd02f94",
     "analytics.js": "0ad4d90cb1097a990df4a98efa5800cb6d52fb5e82d1c7e25fedde7b41e2f278",
     "form-guidance.js": "51311f186fe1dd722a6f896273a0e4e71fcd38e74eef9c0ae80084374b0440b5",
     "formulario.js": "36b23008d36b67d28483e7c545b76e5bf758554f810a0d821d836d9ea90ca6c5",
