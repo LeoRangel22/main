@@ -12474,14 +12474,16 @@ function renderOperationsAgenda(items = getPipelineItems()) {
       items: upcoming,
       empty: "Nenhum evento ativo nesta janela.",
       render: (item) => {
-        const reserved = item.kind === "proposal" && Boolean(eventOps.reservations.some(r =>
+        const reservationSnapshot = typeof eventOps !== "undefined" && eventOps.loadedFor === state.session.user?.id && !eventOps.error
+          ? eventOps.reservations : null;
+        const reserved = item.kind === "proposal" && Boolean(reservationSnapshot?.some(r =>
           r.opportunity_id === item.opportunityId && r.proposal_id === item.id && r.status === "confirmed"));
         return renderAgendaItemCard(item, {
           kicker: item.date === today ? "Hoje" : "Amanhã",
           value: item.total ? formatMoney(item.total) : getAgendaEventLabel(item),
           note: item.closed ? "Conferir prontidão e checklist." : "Conferir aceite, sinal e reserva antes de mobilizar a operação.",
           footer: (item.closed ? "Venda evidenciada" : "Situação a conferir") +
-            (reserved ? " · reserva registrada" : " · reserva não confirmada nos dados"),
+            (reserved ? " · reserva registrada" : reservationSnapshot ? " · reserva não confirmada nos dados" : " · reserva a consultar"),
         });
       },
     },

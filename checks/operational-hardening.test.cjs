@@ -72,3 +72,18 @@ test('Operations chooses the existing proposal over a duplicate request in the s
  vm.runInContext(slice(ops,'function getOpsItems(','function getOpsOpenItems('),c);
  assert.deepEqual(Array.from(c.getOpsItems(),i=>i.id),['proposal','other']);
 });
+
+test('Operational agenda renders safely before the operations script loads and only confirms the exact current reservation',()=>{
+ const entry=fixture('test',{closed:true});const nodes={operationsAgenda:{},operationsAgendaMeta:{}};
+ const state={supabase:{},session:{user:{id:'user'}}};
+ const c=vm.createContext({nodes,state,renderCommercialCalendar:()=>{},getOperationalAgendaCollections:()=>({today:entry.date,upcoming:[entry],planningQueue:[],conflicts:[],busiestDay:'Agenda'}),renderAgendaItemCard:(i,o)=>o.footer,renderConflictCard:()=>'',getAgendaEventLabel:()=>'',formatMoney:String,escapeHtml:esc});
+ vm.runInContext(slice(app,'function renderOperationsAgenda(','function getClientResponseLabel('),c);
+ c.renderOperationsAgenda([entry]);
+ assert.match(nodes.operationsAgenda.innerHTML,/reserva a consultar/);
+ c.eventOps={loadedFor:'other-user',reservations:[{opportunity_id:'test',proposal_id:'test',status:'confirmed'}]};
+ c.renderOperationsAgenda([entry]);assert.match(nodes.operationsAgenda.innerHTML,/reserva a consultar/);
+ c.eventOps={loadedFor:'user',reservations:[{opportunity_id:'test',proposal_id:'old',status:'confirmed'}]};
+ c.renderOperationsAgenda([entry]);assert.match(nodes.operationsAgenda.innerHTML,/reserva não confirmada nos dados/);
+ c.eventOps.reservations.push({opportunity_id:'test',proposal_id:'test',status:'confirmed'});
+ c.renderOperationsAgenda([entry]);assert.match(nodes.operationsAgenda.innerHTML,/reserva registrada/);
+});
