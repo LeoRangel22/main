@@ -6,6 +6,13 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
   const PAGE_SIZE = 80;
+  // Parse and normalize each row once, not once per sort comparison.
+  function sortedRows(rows) {
+    return Array.from(rows.values(), row => ({
+      row, time: Date.parse(row.created_at || row.updated_at || '') || 0,
+      id: String(row.id ?? row.proposal_id)
+    })).sort((a, b) => b.time - a.time || a.id.localeCompare(b.id)).map(item => item.row);
+  }
   function createStore({ client, isCurrent = () => true, onSample = () => {}, now = () => Date.now() }) {
     let cache = {}, versions = {}, lastResult = null, completedAt = 0, pending = null, invalid = true, disposed = false, generation = 0;
     const check = () => { if (disposed || !isCurrent()) throw Object.assign(new Error('Sessão alterada; atualização descartada.'), { code: 'SESSION_CHANGED' }); };
@@ -33,6 +40,7 @@
           for (const [kind, descriptors] of Object.entries(manifest.records)) {
             if (!Array.isArray(descriptors)) throw new Error('Lista comercial inválida.');
             const ids = new Set(descriptors.map(d => String(d.id)));
+            if (ids.size !== descriptors.length) throw new Error('Manifesto comercial com ID repetido.');
             staged[kind] = new Map(); stagedVersions[kind] = new Map();
             const previous = cache[kind] || new Map(), oldVersions = versions[kind] || new Map();
             removed += [...previous.keys()].filter(id => !ids.has(id)).length;
@@ -48,11 +56,13 @@
               jobs.push(async () => {
                 const rows = await rpc('get_event_dashboard_rows', { record_type: kind, record_ids: batch });
                 if (!Array.isArray(rows)) throw new Error('Página comercial inválida.');
+                const expected = new Set(batch);
                 for (const row of rows) {
                   const id = String(row.id ?? row.proposal_id);
-                  if (!batch.includes(id)) throw new Error('Registro fora da página solicitada.');
+                  if (!expected.delete(id)) throw new Error('Registro repetido ou fora da página solicitada.');
                   staged[kind].set(id, row); changed++;
                 }
+                if (expected.size) throw new Error('Página comercial incompleta.');
               });
             }
           }
@@ -63,7 +73,7 @@
           if (pageFailure) throw pageFailure;
           check();
           cache = staged; versions = stagedVersions; completedAt = now(); invalid = generation !== runGeneration;
-          lastResult = { manifest, rows: Object.fromEntries(Object.entries(cache).map(([kind, rows]) => [kind, [...rows.values()].sort((a,b)=>(Date.parse(b.created_at || b.updated_at || '') || 0)-(Date.parse(a.created_at || a.updated_at || '') || 0)||String(a.id ?? a.proposal_id).localeCompare(String(b.id ?? b.proposal_id)))])), changed, removed };
+          lastResult = { manifest, rows: Object.fromEntries(Object.entries(cache).map(([kind, rows]) => [kind, sortedRows(rows)])), changed, removed };
           try { onSample({ ok: true, duration_ms: now() - started, request_count: requests, payload_bytes: bytes, changed_rows: changed, removed_rows: removed, sync_kind: syncKind }); } catch (_) {}
           return lastResult;
         } catch (error) {
