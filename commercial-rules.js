@@ -14,6 +14,35 @@
     if(!Number.isFinite(expires)||left>2*864e5)return null;
     return {commercialExpired:commercial<=now,linkExpired:access<=now,linkOnly:access<commercial && commercial>now,expired:left<=0,expiresAt:new Date(expires).toISOString(),reason:left<=0?'validity_expired':'validity_48h'};
   }
+  // Checks the saved version, not the editor's validity text or an unrelated token.
+  function renewal(proposal, now=Date.now()) {
+    const status=proposal?.status, event=proposal?.snapshot?.event || {};
+    if (!proposal || proposal.is_current!==true || !['ready','sent'].includes(proposal.publication_status) ||
+      !['proposta_pronta','proposta_enviada','negociacao'].includes(status) || proposal.journey_booked_locked ||
+      proposal.snapshot?.amendmentOf || proposal.snapshot?.pagamentoSinal || proposal.snapshot?.pagamentoRestante ||
+      ['confirmar','cancelar'].includes(proposal.cliente_resposta || proposal.snapshot?.clienteResposta?.acao) ||
+      (proposal.data_evento && proposal.data_evento < today(new Date(now)))) return null;
+    const days=Number(String(event.validity||'').match(/^\s*(\d+)\s*(?:dia|day)/i)?.[1]);
+    const issued=Date.parse(proposal.sent_at||proposal.created_at||'');
+    const commercial=days>0 && Number.isFinite(issued) && issued<=now && issued+days*864e5<=now;
+    const link=Boolean(proposal.public_token_revoked_at) || Date.parse(proposal.public_token_expires_at)<=now;
+    return {commercial,link,needed:commercial||link};
+  }
+  function newVersionForSave(proposal,hasChanges,forceDraft,options={},now=Date.now()) {
+    return Boolean(hasChanges || forceDraft || (renewal(proposal,now)?.needed && (options.renewValidity||options.markReady||options.forSharing)));
+  }
+  // A completed touch with a future return is still awaiting the client; do not
+  // hide overdue, expired, unknown, or newly received cases.
+  function waitingContact(item, opportunity, due, now=Date.now()) {
+    if (!item || item.kind!=='proposal' || item.isDraft || item.publicationStatus!=='sent' ||
+       item.clientResponse || item.isCurrentVersion===false || item.dashboardEvidencePending ||
+       item.channelRecorded===false || !opportunity) return false;
+    const sent=Date.parse(item.sentAt||''), contact=Date.parse(opportunity.ultimo_contato_em||''),
+      response=Date.parse(opportunity.ultima_resposta_cliente_em||''), next=Date.parse(due||'');
+    return Number.isFinite(sent) && Number.isFinite(contact) && contact>=sent && contact<=now &&
+      (!Number.isFinite(response)||response<contact) && next>now && (!Number.isFinite(eventStart(item))||next<eventStart(item)) &&
+      !validity(item,now)?.expired;
+  }
   function eventStart(item) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(item.date || '')) return NaN;
     const time = /^([01]\d|2[0-3]):[0-5]\d/.test(item.time || '') ? item.time.slice(0,5) : '23:59';
@@ -73,7 +102,7 @@
     }
     return [...unique.values()];
   }
-  return Object.freeze({today,validity,rank,eventStart,businessMinutes});
+  return Object.freeze({today,validity,renewal,newVersionForSave,waitingContact,rank,eventStart,businessMinutes});
 });
 
 /* Regras comerciais: composição do funil, versões e próximas ações. */

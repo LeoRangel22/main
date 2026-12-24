@@ -3107,6 +3107,11 @@ async function addInternalComment(proposalId) {
   await updateProposalSnapshot(proposalId, snapshot, "Comentário interno registrado.", proposal);
 }
 
+function rioManualContactTime(now=new Date()) {
+  const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(now);
+  const read=k=>parts.find(p=>p.type===k)?.value;
+  return {date:read("year")+"-"+read("month")+"-"+read("day"),time:read("hour")+":"+read("minute")};
+}
 function renderManualContactPanel(proposal = getActiveProposal()) {
   if (!nodes.manualContactPanel) return;
   if (!proposal) {
@@ -3115,20 +3120,23 @@ function renderManualContactPanel(proposal = getActiveProposal()) {
     return;
   }
 
-  const contacts = getManualContacts(proposal.snapshot || {});
-  const now = getLocalInputDateTime();
+  const legacyContacts = getManualContacts(proposal.snapshot || {});
+  const canonicalContacts = typeof eventOps !== "undefined" && state.session?.user?.id && eventOps.loadedFor === state.session.user.id && !eventOps.error && !eventOps.loading
+    ? eventOps.messages.filter(m=>m.opportunity_id===proposal.oportunidade_id && m.direction==="outbound" && m.source==="manual").map(m=>({id:m.id,channel:({whatsapp:"WhatsApp",email:"E-mail",phone:"Telefone"})[m.channel]||m.channel,text:m.body,contactedAt:m.occurred_at,actor:"Equipe"})) : [];
+  const contacts = [...legacyContacts,...canonicalContacts].sort((a,b)=>Date.parse(b.contactedAt||b.at)-Date.parse(a.contactedAt||a.at));
+  const now = rioManualContactTime();
   nodes.manualContactPanel.classList.remove("is-hidden");
   nodes.manualContactPanel.innerHTML = `
     <details ${contacts.length ? "open" : ""}>
       <summary class="internal-panel-heading">
         <div>
           <span>Contato manual</span>
-          <strong>WhatsApp ou telefone feitos fora do sistema</strong>
+          <strong>WhatsApp, e-mail ou telefone feitos fora do sistema</strong>
         </div>
         <small>${contacts.length} registro(s)</small>
       </summary>
       <div class="manual-contact-helper">
-        Registre aqui ligações e conversas feitas pelo WhatsApp/telefone para o funil não depender da memória da equipe.
+        Registre um contato efetivamente realizado. O registro não envia mensagens.
       </div>
       <div class="manual-contact-form">
         <label>
@@ -3136,6 +3144,7 @@ function renderManualContactPanel(proposal = getActiveProposal()) {
           <select id="manualContactChannel">
             <option value="WhatsApp">WhatsApp</option>
             <option value="Telefone">Telefone</option>
+            <option value="E-mail">E-mail</option>
           </select>
         </label>
         <label>
@@ -3186,50 +3195,28 @@ function formatManualContactTimestamp(contact = {}) {
 }
 
 async function addManualContact(proposalId) {
-  const proposal = state.proposals.find((item) => item.id === proposalId);
-  const channel = document.querySelector("#manualContactChannel")?.value || "WhatsApp";
-  const date = document.querySelector("#manualContactDate")?.value || getLocalInputDateTime().date;
-  const time = document.querySelector("#manualContactTime")?.value || getLocalInputDateTime().time;
-  const text = document.querySelector("#manualContactText")?.value?.trim() || "";
-  if (!proposal) {
-    showToast("Abra um item do funil antes de registrar contato.");
-    return;
+  const proposal = state.proposals.find(item => item.id === proposalId);
+  const item = proposal && getPipelineItems().find(row => row.kind === "proposal" && row.id === proposalId);
+  if (!proposal || !item || !item.opportunityId || item.opportunityId!==proposal.oportunidade_id || getActiveProposal()?.id!==proposalId) {
+    showToast("Abra a proposta correta antes de registrar contato."); return;
   }
-  if (!text) {
-    showToast("Escreva o combinado antes de salvar o contato.");
-    document.querySelector("#manualContactText")?.focus();
-    return;
-  }
-
-  const contactedAt = date && time ? new Date(`${date}T${time}:00`).toISOString() : new Date().toISOString();
-  const contact = {
-    id: `manual-contact-${Date.now()}`,
-    channel,
-    date,
-    time,
-    text,
-    contactedAt,
-    at: new Date().toISOString(),
-    actor: getCommercialActor(),
-    actorRole: getTeamProfile().label,
-  };
-  const history = createCommercialHistoryEntry(
-    "contato_manual",
-    `Contato por ${channel}`,
-    `${formatManualContactTimestamp(contact)} · ${text}`,
-    { contactedAt, channel },
-  );
-  const snapshot = withCommercialHistoryEntries(
-    {
-      ...(proposal.snapshot || {}),
-      manualContacts: [contact, ...getManualContacts(proposal.snapshot || {})].slice(0, 30),
-    },
-    [history],
-  );
-  const updated = await updateProposalSnapshot(proposalId, snapshot, "Contato registrado no funil.", proposal);
-  if (updated) {
-    captureEventAnalytics("client_contact_recorded", updated, { channel: channel.toLowerCase(), action: "manual_contact" });
-  }
+  const button=nodes.manualContactPanel?.querySelector("[data-add-manual-contact]");
+  if (button?.disabled) return;
+  const channel={"WhatsApp":"whatsapp","Telefone":"phone","E-mail":"email"}[document.querySelector("#manualContactChannel")?.value];
+  const date=document.querySelector("#manualContactDate")?.value, time=document.querySelector("#manualContactTime")?.value;
+  const body=document.querySelector("#manualContactText")?.value?.trim();
+  const at=Date.parse(date&&time?date+"T"+time+":00-03:00":"");
+  if (!channel || !body || !Number.isFinite(at) || at>Date.now()) {showToast("Confira canal, data e resumo do contato já realizado.");return;}
+  if (!window.confirm("Confirma que este contato já foi realizado fora do sistema? Nenhuma mensagem será enviada.")) return;
+  if(button)button.disabled=true;
+  try {
+    const signature=JSON.stringify([proposalId,channel,body,at]);
+    if(button && button.dataset.contactSignature!==signature){button.dataset.contactSignature=signature;button.dataset.contactRequestId=crypto.randomUUID();}
+    const result=await recordCommercialOutbound(item,{channel,body,at:new Date(at).toISOString(),requestId:button?.dataset.contactRequestId||crypto.randomUUID()});
+    if(state.activeProposalId===proposalId) { renderManualContactPanel(getActiveProposal()); renderCommercialTimeline(getActiveProposal()); }
+    showToast(result.planned?"Contato registrado. Próximo retorno agendado.":"Contato registrado. Confira o próximo passo no funil.");
+  } catch(error) { showToast(error.message||"Não foi possível confirmar o contato. Confira a conversa antes de repetir."); }
+  finally {if(button?.isConnected)button.disabled=false;}
 }
 
 async function addEventAttachment(proposalId) {
@@ -10363,6 +10350,10 @@ function getProposalFollowUpInfo(item) {
   return { label, level, actionLabel, note };
 }
 
+function waitingForPlannedReturn(item) {
+  return !(typeof getOpsIncoming === "function" && getOpsIncoming(item)) && CommercialPriority.waitingContact(item,getOpportunityForItem(item),getTaskPlan(item).due);
+}
+
 function getScheduledReturnInfo(item) {
   if (typeof getOpsIncoming === "function" && getOpsIncoming(item)) return null;
   if (item.kind !== "proposal" || item.isDraft || item.clientResponse || getReportStatus(item) !== "proposta_enviada") return null;
@@ -10764,8 +10755,9 @@ function getPipelineQuickFilterDefinitions() {
     {
       id: "proposta_enviada",
       label: "Sem resposta",
-      matches: (item) => getSalesFunnelStateForItem(item)?.id === "waiting",
+      matches: (item) => getSalesFunnelStateForItem(item)?.id === "waiting" && !waitingForPlannedReturn(item),
     },
+    { id:"waitingPlannedReturn", label:"Aguardando retorno", matches:item=>getSalesFunnelStateForItem(item)?.id==="waiting" && waitingForPlannedReturn(item) },
     {
       id: "negociacao",
       label: "Negociação",
@@ -11770,6 +11762,9 @@ function renderLoadedEditorBar() {
     <div class="loaded-editor-actions">
       <button class="primary" type="button" data-editor-action="draft" aria-label="Salvar agora como rascunho" title="Salva somente o rascunho, sem enviar ao cliente.">Salvar agora</button>
       <button class="secondary" type="button" data-editor-action="review" aria-label="Revisar esta versão">Revisar</button>
+      ${CommercialPriority.renewal(activeProposal)?.needed ? `<button class="secondary" type="button" data-editor-action="renew">Renovar validade</button>` : ""}
+      ${canRegisterManualProposalSend(activeProposal) && activeProposal.publication_status==="sent" && !CommercialPriority.renewal(activeProposal)?.needed ? `<button class="secondary" type="button" data-editor-action="resend">Reenviar link</button>` : ""}
+      ${canRegisterManualProposalSend(activeProposal) ? `<button class="secondary" type="button" data-editor-action="manual-send">Registrar envio manual</button>` : ""}
       ${dirty ? `<span class="loaded-editor-dirty">Não salvo</span>` : `<span class="loaded-editor-saved">Atualizado</span>`}
       ${new URL(window.location.href).searchParams.get("from") === "clientes" ? `<a class="button-link secondary" href="${escapeHtml(clientDirectoryReturnUrl())}">Voltar aos clientes</a>` : ""}
       <button class="secondary" type="button" data-return-pipeline-stage="${escapeHtml(context.stageId || "lead_recebido")}">Voltar ao funil</button>
@@ -12705,6 +12700,7 @@ function canDeletePipelineItem(item) {
 function getPipelineOpenButtonLabel(item, primaryAction) {
   const status = getReportStatus(item);
   if (item.kind === "proposal" && item.isDraft) return "Continuar V" + (item.version || "");
+  if (item.kind === "proposal" && CommercialPriority.renewal(state.proposals.find(p=>p.id===item.id))?.needed) return "Renovar validade";
   if (item.status === "cancelado") return "Abrir";
   if (item.kind === "request" || status === "lead_recebido") return "Responder";
   if (status === "proposta_pronta") return "Abrir envio";
@@ -12770,7 +12766,7 @@ function renderPipelineCard(item) {
   const followUp = getProposalFollowUpInfo(item);
   const followUpBadge = followUp
     ? `<small class="follow-up-badge follow-up-${escapeHtml(followUp.level)}">${escapeHtml(followUp.label)}</small>`
-    : "";
+    : salesState?.id==="waiting" && waitingForPlannedReturn(item) ? `<small class="follow-up-badge">Contato feito · aguardando retorno</small>` : "";
   const versionBadge =
     item.kind === "proposal" && item.version
       ? `<small class="proposal-version-badge${item.isDraft ? " is-draft" : ""}">V${escapeHtml(item.version)}${item.isDraft ? " · rascunho" : ""}</small>`
@@ -12920,6 +12916,8 @@ function renderPipelineCard(item) {
           <small class="pipeline-card-reference-bottom">${escapeHtml(item.reference || "Sem referência")}</small>
           ${salesState && !item.isDraft && item.kind==="proposal" && ["waiting","negotiating","preparation"].includes(salesState.id) && !item.hasSignalProof && !operationStatuses.has(item.status) ?
             `<details><summary>Mais</summary><button type="button" data-review-deposit="${escapeHtml(item.id)}">Conferir sinal antes do aceite</button></details>` : ""}
+          ${item.opportunityId && !needsOutcome && ["proposta_enviada","negociacao","proposta_pronta"].includes(item.status) ? `<button class="secondary" type="button" data-record-commercial-contact="${escapeHtml(item.id)}" data-contact-kind="${escapeHtml(item.kind)}">Registrar contato</button>` : ""}
+          ${item.kind==="proposal" && salesStage?.id==="preparation" && canRegisterManualProposalSend(state.proposals.find(p=>p.id===item.id)) ? `<button class="secondary" type="button" data-register-commercial-send="${escapeHtml(item.id)}">Registrar envio manual</button>` : ""}
           ${managementActions}
         </div>
       </details>
@@ -14771,11 +14769,13 @@ async function saveCurrentProposal(status, signalInfo = null, options = {}) {
     Boolean(activeProposal) &&
     activeProposal?.publication_status !== "draft" &&
     !["cancelado", "perdido"].includes(normalizeProposalStatus(activeProposal.status));
-  const needsNewVersion = activeWasPublished && (proposalChanges.length > 0 || state.forceNewVersionDraft);
+  const needsNewVersion = activeWasPublished && CommercialPriority.newVersionForSave(activeProposal,proposalChanges.length>0,state.forceNewVersionDraft,options);
   if (needsNewVersion) {
     snapshotWithHistory.versionChanges = getClientVisibleProposalChanges(activeProposal?.snapshot || {}, snapshotWithHistory);
   }
   const row = getProposalRow(snapshotWithHistory, nextStatus);
+  // An ordinary edit must not extend the access window of an already published version.
+  if (activeWasPublished && !needsNewVersion) row.public_token_expires_at = activeProposal.public_token_expires_at;
   if (amendmentSource) {
     row.snapshot.pagamentoSinal = null;
     row.snapshot.pagamentoRestante = null;
@@ -15688,6 +15688,7 @@ async function ensureProposalForSharing({ forApproval = false, deferSendReview =
   const status = activeProposal?.status && activeProposal.status !== "cancelado" ? activeProposal.status : "proposta_pronta";
   // A repeated clean request must keep the same approval identity and revision.
   const reuseReady = !QA_MODE && !hasUnsavedEditorChanges() && activeProposal?.is_current &&
+    !CommercialPriority.renewal(activeProposal)?.needed &&
     !activeProposal._dashboard_summary && ["ready", "sent"].includes(activeProposal.publication_status) &&
     activeProposal.public_token && !activeProposal.public_token_revoked_at &&
     Date.parse(activeProposal.public_token_expires_at) > Date.now();
@@ -15710,11 +15711,12 @@ async function ensureProposalForSharing({ forApproval = false, deferSendReview =
   return { saved, url };
 }
 
-async function registerConfirmedProposalSend(proposal, manualChannel = "") {
+async function registerConfirmedProposalSend(proposal, manualChannel = "", manualAt = null, manualRequestId = null) {
   if (!QA_MODE && !(await remoteProposalMayShare())) return false;
   if (manualChannel ? !canRegisterManualProposalSend(proposal) : !proposal || proposal.status !== "proposta_pronta") return !manualChannel;
   const client = state.supabase, user = state.session?.user?.id;
-  const sentAt = new Date().toISOString();
+  const sentAt = manualChannel && manualAt ? manualAt : new Date().toISOString();
+  if (manualChannel && (!Number.isFinite(Date.parse(sentAt)) || Date.parse(sentAt)>Date.now())) return false;
   // A Edge Function pode ter acrescentado o registro do envio ao snapshot.
   // Leia a versão mais recente antes de gravar o prazo e o histórico manual.
   const { data: currentRow, error: readError } = await state.supabase
@@ -15731,6 +15733,17 @@ async function registerConfirmedProposalSend(proposal, manualChannel = "") {
     showToast("Não foi possível carregar o histórico da proposta. Atualize e tente registrar o envio novamente.");
     return false;
   }
+  if(manualChannel && Date.parse(sentAt) < Date.parse(currentRow.created_at)-60000) {showToast("Informe a data real de envio desta versão, depois de sua criação.");return false;}
+  const recordManual = async row => {
+    const item=getPipelineItems().find(i=>i.kind==="proposal" && i.id===row.id && i.opportunityId===row.oportunidade_id);
+    const channel={"WhatsApp":"whatsapp","E-mail":"email","Telefone":"phone"}[manualChannel];
+    if(!item || !channel || !manualRequestId) return false;
+    try { const result=await recordCommercialOutbound(item,{channel,body:"Envio manual da proposta V"+(row.versao||1)+" registrado pela equipe.",at:sentAt,requestId:manualRequestId});
+      showToast(result.planned?"Envio manual registrado e retorno agendado.":"Envio manual registrado; confira o próximo passo.");return true;
+    } catch(error){showToast("A versão foi preservada. "+(error.message||"Confira o registro do contato antes de repetir."));return false;}
+  };
+  // A resend of a sent version is a contact, not a new issue date or signal prazo.
+  if(manualChannel && currentRow.publication_status==="sent") return recordManual(currentRow);
   const currentSnapshot = currentRow?.snapshot;
   const signalDeadlineHours = Number(currentSnapshot?.event?.signalDeadlineHours) || 0;
   const snapshotWithDeadline = currentSnapshot
@@ -15778,22 +15791,31 @@ async function registerConfirmedProposalSend(proposal, manualChannel = "") {
   renderPipeline();
   renderCommercialTimeline(data);
   renderProposalNextStep();
+  if(manualChannel && manualRequestId && !(await recordManual(data))) {
+    // Initial send was saved. Do not invite a duplicate or claim a contact not persisted.
+    showToast("Envio manual registrado na proposta; confira a conversa para registrar o contato complementar.");
+  }
   return true;
 }
 
 function canRegisterManualProposalSend(proposal) {
-  return Boolean(proposal && proposal.is_current !== false && proposal.publication_status === "ready" &&
-    ["proposta_pronta", "negociacao"].includes(proposal.status) && !proposal.snapshot?.amendmentOf);
+  return Boolean(proposal && proposal.is_current === true && proposal.oportunidade_id && !proposal.journey_booked_locked &&
+    !proposal.snapshot?.amendmentOf && !proposal.snapshot?.pagamentoSinal && !proposal.snapshot?.pagamentoRestante &&
+    !["confirmar","cancelar"].includes(proposal.cliente_resposta || proposal.snapshot?.clienteResposta?.acao) &&
+    (proposal.publication_status === "ready" && ["proposta_pronta","negociacao"].includes(proposal.status) ||
+     proposal.publication_status === "sent" && ["proposta_enviada","negociacao"].includes(proposal.status)));
 }
 
 function openManualSendDialog() {
   const proposal = getActiveProposal();
   if (!canRegisterManualProposalSend(proposal)) {
-    showToast("Abra a versão atual pronta para envio. Rascunhos e acordos fechados não são alterados por este registro.");
+    showToast("Abra a versão atual pronta ou já enviada. Rascunhos, versões anteriores e acordos fechados não são alterados por este registro.");
     return;
   }
   const client = state.supabase, user = state.session?.user?.id;
   const revision = proposal.revision;
+  const manualRequestId=crypto.randomUUID();
+  const now=rioManualContactTime();
   const dialog = document.createElement("dialog");
   dialog.className = "send-confirm-dialog";
   dialog.innerHTML = `<form method="dialog" class="send-confirm-form">
@@ -15801,8 +15823,10 @@ function openManualSendDialog() {
     <p>Use somente depois de enviar esta versão ao cliente por fora do sistema. O registro inicia o acompanhamento; não comprova entrega, aprovação nem pagamento.</p>
     <label>Canal <select name="channel" required>
       <option value="">Selecione</option><option value="WhatsApp">WhatsApp</option>
-      <option value="E-mail">E-mail</option><option value="Outro">Outro</option>
+      <option value="E-mail">E-mail</option><option value="Telefone">Telefone</option>
     </select></label>
+    <label>Data e hora efetivas (Rio)<input type="datetime-local" name="sentAt" value="${escapeHtml(now.date+"T"+now.time)}" required /></label>
+    ${proposal.publication_status==="sent" ? "<p>Este registro não renova a validade nem altera o envio original. Se o prazo venceu, use Renovar validade.</p>" : ""}
     <label><input type="checkbox" name="sent" required /> Enviei esta versão ao cliente pelo canal escolhido</label>
     <p class="manual-send-error" role="alert"></p>
     <div class="send-confirm-actions">
@@ -15823,7 +15847,9 @@ function openManualSendDialog() {
     }
     const button = form.querySelector('[type="submit"]');
     button.disabled = true;
-    const ok = await registerConfirmedProposalSend(proposal, form.elements.channel.value);
+    const value=Date.parse(form.elements.sentAt.value+":00-03:00");
+    if(!Number.isFinite(value)||value>Date.now()){dialog.querySelector(".manual-send-error").textContent="Informe a data e hora real do envio, sem data futura.";button.disabled=false;return;}
+    const ok = await registerConfirmedProposalSend(proposal, form.elements.channel.value, new Date(value).toISOString(), manualRequestId);
     if (ok) {
       dialog.close();
       await loadProposalHistory();
@@ -16100,11 +16126,13 @@ function warnUnreconciledProposalSend(result) {
 
 function proposalSendOutcome(data, error) {
   const accepted = !error && data?.ok === true && !["paused", "failed", "uncertain"].includes(data?.deliveryStatus);
+  if (accepted && data?.duplicate) return {status:"accepted",title:"Envio anterior já registrado",message:"Nenhuma nova mensagem foi enviada. Para um contato adicional, copie o link válido e registre o envio manual ou prepare uma nova versão quando necessário."};
   if (accepted) return {status: "accepted", title: "Envio aceito pelo canal", message: "A proposta foi aceita para envio. A entrega ao cliente ainda precisa de confirmação; acompanhe a conversa antes de reenviar."};
   if (data?.ok === false && data?.attempted === false && data?.code === "invalid_whatsapp_destination") {
     return {status:"invalid_destination", title:"WhatsApp não enviado", message:"Confira o número completo com o código do país. No Brasil, use +55, DDD e celular. Para o Chile, use +56 9 e oito dígitos. Revise o destinatário antes de enviar."};
   }
-  if (data?.deliveryStatus === "paused") return {status: "paused", title: "Proposta não enviada: canal pausado", message: "O envio automático não foi realizado. Confira o histórico antes de usar outro canal e registrar o envio manual."};
+  if (data?.deliveryStatus === "failed") return {status:"failed",title:"Envio não aceito pelo provedor",message:"Confira o diagnóstico na Central de comunicação. Nenhum envio aceito ou entrega foi comprovado; se usar outro canal, registre o contato real."};
+  if (data?.deliveryStatus === "paused") return {status: "paused", title: "Proposta não enviada: canal pausado", message: "O envio automático não foi realizado; nenhuma tentativa de transporte foi iniciada. Confira a configuração e a revisão da proposta. Se usar outro canal, use a opção de registrar o envio manual."};
   return {status: "uncertain", title: "Envio não confirmado", message: "Confira a conversa e o histórico antes de tentar novamente. A proposta não avança no funil sem um registro de envio aceito ou uma confirmação de envio manual."};
 }
 
@@ -16464,6 +16492,34 @@ async function copyProposal() {
   }
 }
 
+async function openResendProposalDialog() {
+  const proposal=getActiveProposal();
+  if(!canRegisterManualProposalSend(proposal)||proposal.publication_status!=="sent"||CommercialPriority.renewal(proposal)?.needed||hasUnsavedEditorChanges()){
+    showToast("Confira a versão atual e renove a validade se necessário antes de reenviar.");return;
+  }
+  const client=state.supabase,user=state.session?.user?.id,revision=proposal.revision;
+  const unchanged=()=>client===state.supabase&&user&&user===state.session?.user?.id&&getActiveProposal()?.id===proposal.id&&
+    getActiveProposal()?.revision===revision&&!hasUnsavedEditorChanges();
+  if(!(await remoteProposalMayShare())||!unchanged())return;
+  const d=document.createElement("dialog");
+  d.className="send-confirm-dialog";
+  d.innerHTML='<form method="dialog" class="send-confirm-form"><h2>Reenviar proposta vigente</h2><p>Confira o contato anterior. Copiar o link não envia nada; os canais automáticos respeitam a revisão e o bloqueio de duplicidade.</p><div class="send-confirm-actions"><button class="secondary" value="cancel">Voltar</button><button class="secondary" value="copy">Copiar link para envio manual</button><button class="secondary" value="email">Revisar e-mail</button><button class="primary" value="whatsapp">Revisar WhatsApp</button></div></form>';
+  document.body.append(d);
+  d.addEventListener("close",async()=>{
+    const action=d.returnValue;d.remove();
+    if(!unchanged())return;
+    if(action==="copy"){
+      // Re-read precisely the current published revision; never copy a stale token.
+      const fresh=await client.from("propostas").select("*").eq("id",proposal.id).single();
+      if(!unchanged()||fresh.error||!fresh.data||fresh.data.revision!==revision||!canRegisterManualProposalSend(fresh.data)||
+         CommercialPriority.renewal(fresh.data)?.needed||!fresh.data.public_token)return showToast("A versão ou validade mudou. Atualize antes de copiar.");
+      try{await navigator.clipboard.writeText(getPublicProposalUrl(fresh.data));showToast("Link vigente copiado. Depois do envio, registre o contato manual.");}
+      catch{showToast("Não foi possível copiar o link.");}
+    }else if(action==="email")await openEmail();
+    else if(action==="whatsapp")await openWhatsApp();
+  },{once:true});
+  showStableSendDialog(d);
+}
 async function copyProposalLink() {
   const proposalUrl = await ensureProposalLink();
   if (!proposalUrl) return;
@@ -17352,6 +17408,15 @@ function bindEvents() {
         const original = document.querySelector("#saveDraftBtn");
         if (original && !original.disabled) original.click();
         syncEditorToolbarButtons();
+      } else if (action.dataset.editorAction === "renew") {
+        const proposal=getActiveProposal();
+        if (!CommercialPriority.renewal(proposal)?.needed) { showToast("Atualize a proposta e confira a validade."); return; }
+        if (window.confirm("Criar uma nova versão da proposta para renovar a validade? A versão anterior será preservada. Nenhuma mensagem será enviada."))
+          void saveCurrentProposal(null,null,{asDraft:true,renewValidity:true});
+      } else if (action.dataset.editorAction === "resend") {
+        void openResendProposalDialog();
+      } else if (action.dataset.editorAction === "manual-send") {
+        openManualSendDialog();
       } else if (action.dataset.editorAction === "review") {
         editorScrollGeneration += 1;
         if (typeof salesGuide !== "undefined") { salesGuide.focused = false; renderSalesGuide(); }
@@ -17770,6 +17835,10 @@ function bindEvents() {
     if (button) await safeOpenSavedProposal(button.dataset.proposalId, "Versões da proposta");
   });
   nodes.pipelineBoard?.addEventListener("click", async (event) => {
+    const manualSend=event.target.closest("button[data-register-commercial-send]");
+    if(manualSend){if(await safeOpenSavedProposal(manualSend.dataset.registerCommercialSend,"Registrar envio manual","review"))openManualSendDialog();return;}
+    const contactButton=event.target.closest("button[data-record-commercial-contact]");
+    if(contactButton){const item=findPipelineItem(contactButton.dataset.contactKind,contactButton.dataset.recordCommercialContact);if(item?.opportunityId && typeof showOpsRecord==="function")showOpsRecord(item,{outbound:true});return;}
     const outcomeButton = event.target.closest("button[data-outcome-id]");
     if (outcomeButton) {
       await classifyPastEvent(outcomeButton.dataset.outcomeKind, outcomeButton.dataset.outcomeId);
