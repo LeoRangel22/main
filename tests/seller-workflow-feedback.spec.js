@@ -97,3 +97,49 @@ test('custom item requires description and saved blank custom item blocks send r
  });
  expect(r.count).toBe(0);expect(r.selected).toBe(0);expect(r.focus).toBe('quickItemDescription');expect(r.review.status).toBe('error');expect(r.review.detail).toContain('descrição');
 });
+
+
+test('expired validity exposes renewal and saves a separate draft without any send',async({page})=>{
+ await fixture(page);
+ const before=await page.evaluate(()=>{
+  const p=getActiveProposal(),now=Date.now();
+  Object.assign(p,{sent_at:new Date(now-30*864e5).toISOString(),created_at:new Date(now-31*864e5).toISOString(),public_token_expires_at:new Date(now+60*864e5).toISOString(),cliente_resposta:null,journey_booked_locked:false});
+  p.snapshot.event.validity='14 dias';p.snapshot.pagamentoSinal=null;p.snapshot.pagamentoRestante=null;
+  openSavedProposal(p.id);return {id:p.id,validity:p.snapshot.event.validity};
+ });
+ await expect(page.locator('#loadedEditorBar [data-editor-action="renew"]')).toBeVisible();
+ page.once('dialog',d=>d.accept());
+ await page.locator('#loadedEditorBar [data-editor-action="renew"]').click();
+ await expect.poll(()=>page.evaluate(()=>getActiveProposal()?.publication_status)).toBe('draft');
+ const result=await page.evaluate(id=>({previous:state.proposals.find(p=>p.id===id),current:getActiveProposal(),outbox:eventOps.outbox.filter(x=>x.proposal_id===getActiveProposal()?.id).length}),before.id);
+ expect(result.current.id).not.toBe(before.id);
+ expect(result.previous.snapshot.event.validity).toBe(before.validity);
+ expect(result.current.snapshot.event.validity).toBe(before.validity);
+ expect(result.current.sent_at||null).toBeNull();expect(result.outbox).toBe(0);
+});
+
+test('manual follow-up is stored in the opportunity conversation and separates a scheduled return',async({page})=>{
+ await fixture(page);
+ await page.evaluate(()=>{
+  const p=getActiveProposal(),o=state.opportunities.find(x=>x.id===p.oportunidade_id),now=Date.now();
+  p.sent_at=new Date(now-2*3600000).toISOString();p.created_at=new Date(now-3*3600000).toISOString();
+  p.public_token_expires_at=new Date(now+90*864e5).toISOString();p.channel_recorded=true;p.cliente_resposta=null;
+  p.data_evento='2099-01-01';p.snapshot.event.date=p.data_evento;p.snapshot.event.validity='14 dias';
+  if(o){o.data_evento=p.data_evento;o.ultimo_contato_em=null;o.ultima_resposta_cliente_em=null;o.proxima_acao_em=null;o.metadata={};}
+  const item=getPipelineItems().find(i=>i.id===p.id);
+  showOpsRecord(item,{outbound:true});
+ });
+ const dialog=page.locator('.event-ops-dialog');
+ await expect(dialog.locator('[name="direction"]')).toHaveValue('outbound');
+ await dialog.locator('[name="channel"]').selectOption('email');
+ await dialog.locator('[name="body"]').fill('Contato sintético realizado');
+ await dialog.locator('[name="sent"]').check();
+ await dialog.getByRole('button',{name:'Salvar registro'}).click();
+ await expect(dialog).toHaveCount(0);
+ const result=await page.evaluate(()=>{
+  const p=getActiveProposal(),item=getPipelineItems().find(i=>i.id===p.id),o=getOpportunityForItem(item);
+  return {messages:eventOps.messages.filter(m=>m.body==='Contato sintético realizado'&&m.opportunity_id===item.opportunityId&&m.delivery_status==='manual_sent').length,
+   contact:o.ultimo_contato_em,plan:o.proxima_acao,waiting:waitingForPlannedReturn(item),sent:p.sent_at};
+ });
+ expect(result.messages).toBe(1);expect(result.contact).toBeTruthy();expect(result.plan).toBe('Aguardar retorno do cliente');expect(result.waiting).toBe(true);
+});
