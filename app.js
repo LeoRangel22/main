@@ -15874,11 +15874,19 @@ function buildProposalWhatsAppMessage(proposalUrl) {
   return renderCommunicationTemplateText(template.whatsappBody, context, proposalUrl);
 }
 
-function confirmClientSend({ channel, destination, title = "Proposta comercial", action = "enviar", message = "", subject = "", html = "", sender = "", replyTo = "", proposalUrl = "", proposal = null, reviewAtConfirmation = false }) {
+function matchesReviewedProposalRevision(activeId, editorBase, proposal) {
+  const revision = Number(proposal?.revision);
+  return Boolean(proposal?.id && activeId === proposal.id && editorBase?.id === proposal.id &&
+    Number.isSafeInteger(revision) && revision > 0 && Number(editorBase.revision) === revision);
+}
+
+function confirmClientSend({ channel, destination, title = "Proposta comercial", action = "enviar", message = "", subject = "", html = "", sender = "", replyTo = "", proposalUrl = "", proposal = null, reviewAtConfirmation = false, allowWhatsAppPreparation = false }) {
   const signature = getSendReviewSignature();
   const reviewClient = state.supabase, reviewUser = state.session?.user?.id;
-  const sameEmailContext = () => channel !== "E-mail" || (state.supabase === reviewClient && state.session?.user?.id === reviewUser &&
-    (!proposal || (state.activeProposalId === proposal.id && Number(state.editorProposalBase?.revision) === Number(proposal.revision))));
+  const reviewIdentity = proposal ? {id:proposal.id,revision:proposal.revision} : null;
+  const sameReviewedContext = () => (channel !== "E-mail" && !allowWhatsAppPreparation) || (state.supabase === reviewClient && state.session?.user?.id === reviewUser &&
+    (!reviewIdentity || (allowWhatsAppPreparation ? matchesReviewedProposalRevision(state.activeProposalId, state.editorProposalBase, reviewIdentity) :
+      state.activeProposalId === reviewIdentity.id && Number(state.editorProposalBase?.revision) === Number(reviewIdentity.revision))));
   const clientName = fields.clientName.value.trim() || "cliente";
   const eventType = getCurrentEventType();
   const eventDate = fields.eventDate.value || getEventDateLabel();
@@ -15928,7 +15936,7 @@ function confirmClientSend({ channel, destination, title = "Proposta comercial",
     "Alertas inteligentes:",
     alertLine || "Sem alertas críticos ou oportunidades obrigatórias.",
     "",
-    `Ao confirmar, o app vai ${action}.`,
+    allowWhatsAppPreparation ? "Preparar consulta a identidade sem enviar. Confirmar envio solicita o transporte protegido e registra o resultado." : `Ao confirmar, o app vai ${action}.`,
     channel === "WhatsApp"
       ? `Atenção: este envio sai pelo número automático do bot. Atendimento humano: ${HUMAN_EVENTS_EMAIL} ou ${HUMAN_EVENTS_WHATSAPP}.`
       : "",
@@ -15959,28 +15967,32 @@ function confirmClientSend({ channel, destination, title = "Proposta comercial",
       </details>
       <label class="event-ops-check"><input type="checkbox" required/> Revisei a mensagem completa, o destinatário e as condições desta proposta.</label>
       <p class="send-confirm-error" role="alert"></p>
+      ${allowWhatsAppPreparation ? '<p>Para liberar esta versão no Bot, primeiro prepare a autorização exata. A preparação não envia nada nem altera o funil. Só tente enviar após a autorização vigente e o consentimento do cliente.</p>' : ""}
       <div class="send-confirm-actions">
         <button type="submit" value="cancel" formnovalidate class="secondary">Cancelar</button>
-        <button type="submit" value="confirm" class="primary">${action.startsWith("abrir") ? "Abrir e-mail" : "Confirmar envio"}</button>
+        ${allowWhatsAppPreparation ? '<button type="submit" value="prepare" class="primary">Preparar ou recuperar autorização</button>' : ""}
+        <button type="submit" value="confirm" class="${allowWhatsAppPreparation ? 'secondary' : 'primary'}">${action.startsWith("abrir") ? "Abrir e-mail" : "Confirmar envio"}</button>
       </div>
     </form>`;
     document.body.append(dialog);
     const emailFrame = dialog.querySelector(".send-confirm-email");
     if (emailFrame) emailFrame.srcdoc = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:;">' + html;
     dialog.querySelector("form").addEventListener("submit", (event) => {
-      if (event.submitter?.value !== "confirm") return;
-      if (!sameEmailContext() || signature !== getSendReviewSignature() || (reviewAtConfirmation && !getProposalReviewSummary().ready)) {
+      if (event.submitter?.value !== "confirm" && !(allowWhatsAppPreparation && event.submitter?.value === "prepare")) return;
+      if (!sameReviewedContext() || signature !== getSendReviewSignature() || (reviewAtConfirmation && !getProposalReviewSummary().ready)) {
         event.preventDefault();
         dialog.querySelector(".send-confirm-error").textContent = "A proposta ou a sessão mudou. Volte e revise a versão atual.";
         dialog.querySelector('[value="confirm"]').disabled = true;
+        if (allowWhatsAppPreparation) dialog.querySelector('[value="prepare"]').disabled = true;
         return;
       }
       if (reviewAtConfirmation && !approveSendReview({ quiet: true })) event.preventDefault();
     });
     dialog.addEventListener("close", () => {
       const unchanged = signature === getSendReviewSignature();
-      if (dialog.returnValue === "confirm" && !unchanged) showToast("Os dados mudaram. Revise a mensagem novamente antes de enviar.");
-      resolve(dialog.returnValue === "confirm" && unchanged && sameEmailContext() && Boolean(message.trim()) && (!reviewAtConfirmation || isSendReviewApproved()));
+      if (["confirm", "prepare"].includes(dialog.returnValue) && !unchanged) showToast("Os dados mudaram. Revise a mensagem novamente antes de enviar.");
+      const valid = unchanged && sameReviewedContext() && Boolean(message.trim()) && (!reviewAtConfirmation || isSendReviewApproved());
+      resolve(valid && allowWhatsAppPreparation && dialog.returnValue === "prepare" ? "prepare" : valid && dialog.returnValue === "confirm");
       dialog.remove();
     }, { once: true });
     showStableSendDialog(dialog);
@@ -16182,6 +16194,131 @@ async function reportProposalSendOutcome(proposal, channel, data, error, context
   return result.status === "accepted";
 }
 
+// The owner grant and recipient consent remain in the Bot. This UI only
+// consults the existing read-only plan and passes its exact identity on an
+// independent, explicit send. Never store the preparation or its content.
+function whatsappPreparationExpiry(proposal, now = Date.now()) {
+  const limit = Date.parse(proposal?.public_token_expires_at);
+  const expiry = Math.min(now + 23 * 3600000, Number.isFinite(limit) ? limit : Infinity);
+  if (!Number.isFinite(expiry) || expiry <= now) throw Error("O link venceu. Renove e revise a proposta antes de preparar.");
+  return new Date(expiry).toISOString();
+}
+
+function validatedWhatsAppPreparation(plan, payload, expiry) {
+  const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  const hash = /^[0-9a-f]{64}$/;
+  if (!plan || plan.version !== 2 || plan.account !== "bot:embaixada_urca" || plan.tenant !== "embaixada_urca" ||
+      !uuid.test(plan.id || "") || !hash.test(plan.contentHash || "") || !hash.test(plan.reviewFingerprint || "") ||
+      plan.contextId !== payload.proposalId || plan.revision !== payload.reviewedRevision || plan.purpose !== "event_proposal" ||
+      plan.destination !== payload.phone.replace(/\D/g, "") || plan.body !== payload.message.trim() || plan.expiresAt !== expiry ||
+      !Number.isFinite(Date.parse(expiry)) || Date.parse(expiry) <= Date.now() || Date.parse(expiry) > Date.now() + 24 * 3600000 ||
+      new Date(expiry).toISOString() !== expiry || plan.attempted !== false || typeof plan.claimable !== "boolean" ||
+      (plan.claimable && ![null,undefined,"failed","paused"].includes(plan.existingStatus))) {
+    throw Error("A preparação não corresponde à mensagem ou à revisão atual. Nenhum envio foi iniciado.");
+  }
+  const {version,account,tenant,id,contextId,revision,purpose,destination,body,expiresAt,contentHash,reviewFingerprint,existingStatus,claimable,attempted} = plan;
+  return {version,account,tenant,id,contextId,revision,purpose,destination,body,expiresAt,contentHash,reviewFingerprint,
+    existingStatus: ["accepted","failed","paused","sending","uncertain"].includes(existingStatus) ? existingStatus : existingStatus == null ? null : "unknown",claimable,attempted};
+}
+
+async function consultWhatsAppPreparation(client, payload, expiry, isCurrent, previous = null) {
+  if (!isCurrent()) throw Error("A proposta, a sessão ou a resposta do cliente mudou. Revise novamente.");
+  const prior = previous ? validatedWhatsAppPreparation(previous, payload, expiry) : null;
+  const preparation = prior ? {id:prior.id,contentHash:prior.contentHash,reviewFingerprint:prior.reviewFingerprint,expiresAt:prior.expiresAt} : undefined;
+  const {data,error} = await client.functions.invoke("send-proposal-whatsapp", {
+    body: {...payload,prepare:true,preparationExpiresAt:expiry,...(preparation ? {preparation} : {})},
+  });
+  if (!isCurrent()) throw Error("A proposta, a sessão ou a resposta do cliente mudou. Revise novamente.");
+  if (error || data?.ok !== true || data.mode !== "preparation") throw Error(data?.message || await getFunctionErrorMessage(error) || "Preparação não confirmada. Nenhum envio foi solicitado.");
+  const plan = validatedWhatsAppPreparation(data.preparation, payload, expiry);
+  if (prior && (plan.id !== prior.id || plan.contentHash !== prior.contentHash || plan.reviewFingerprint !== prior.reviewFingerprint)) throw Error("A preparação anterior mudou. Revise novamente.");
+  return plan;
+}
+
+function reviewWhatsAppPreparation({client,payload,expiry,isCurrent}) {
+  return new Promise(resolve => {
+    let plan = null, busy = false;
+    const dialog = document.createElement("dialog");
+    dialog.className = "send-confirm-dialog whatsapp-preparation-dialog";
+    dialog.setAttribute("aria-labelledby", "whatsappPreparationTitle");
+    dialog.innerHTML = `<form method="dialog" class="send-confirm-form">
+      <h2 id="whatsappPreparationTitle" tabindex="-1" autofocus>Autorização do WhatsApp</h2>
+      <p>Esta etapa consulta a identidade da mensagem revisada. Não cria envio, tentativa, autorização ou registro comercial.</p>
+      <p role="status" data-preparation-status>Escolha preparar uma nova autorização ou recuperar uma preparação anterior.</p>
+      <div class="send-confirm-actions"><button type="button" class="secondary" data-prepare-new>Consultar nova preparação</button></div>
+      <details class="send-internal-review">
+        <summary>Recuperar uma preparação ainda válida</summary>
+        <p>Cole os dados internos copiados anteriormente. O sistema confere novamente a proposta, a revisão e a identidade sem enviar.</p>
+        <label>Dados da preparação anterior<textarea rows="4" data-previous-preparation autocomplete="off" spellcheck="false"></textarea></label>
+        <button type="button" class="secondary" data-prepare-previous>Revalidar preparação</button>
+      </details>
+      <section class="send-client-preview" data-preparation-result hidden>
+        <h3>Identidade consultada</h3>
+        <p data-preparation-summary></p>
+        <p>Use os dados somente no processo administrativo privado do Bot. A consulta não prova que o canal foi liberado, que há consentimento ou que a mensagem foi entregue.</p>
+        <button type="button" class="secondary" data-copy-preparation>Copiar dados para autorização</button>
+        <label class="event-ops-check"><input type="checkbox" data-authorization-confirmed /> Confirmei a autorização exata vigente, o consentimento e que esta mensagem deve ser enviada agora.</label>
+      </section>
+      <p class="send-confirm-error" role="alert" data-preparation-error></p>
+      <div class="send-confirm-actions">
+        <button type="button" class="secondary" data-close-preparation>Voltar sem enviar</button>
+        <button type="submit" class="primary" data-send-prepared disabled>Enviar preparação autorizada</button>
+      </div>
+    </form>`;
+    document.body.append(dialog);
+    const find = selector => dialog.querySelector(selector);
+    const confirmed = find("[data-authorization-confirmed]"), send = find("[data-send-prepared]");
+    const result = find("[data-preparation-result]"), status = find("[data-preparation-status]");
+    const copy = find("[data-copy-preparation]"), error = find("[data-preparation-error]");
+    const fresh = find("[data-prepare-new]"), recover = find("[data-prepare-previous]"), input = find("[data-previous-preparation]");
+    const usable = () => !busy && plan?.claimable === true && Date.parse(plan.expiresAt) > Date.now() && isCurrent();
+    const update = () => { confirmed.disabled = !usable(); send.disabled = !usable() || !confirmed.checked; copy.disabled = !usable(); };
+    const query = async previous => {
+      if (busy) return;
+      busy = true; plan = null; confirmed.checked = false; result.hidden = true;
+      fresh.disabled = recover.disabled = true; update(); error.textContent = "";
+      status.textContent = "Consultando a preparação, sem envio…";
+      try {
+        const next = await consultWhatsAppPreparation(client,payload,previous?.expiresAt || expiry,isCurrent,previous);
+        if (!dialog.open || !isCurrent()) return;
+        plan = next;
+        input.value = "";
+        result.hidden = false;
+        find("[data-preparation-summary]").textContent = `Envio ${plan.id} · revisão ${plan.revision} · destino ${plan.destination} · válido até ${new Date(plan.expiresAt).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"})} (Rio).`;
+        status.textContent = plan.claimable ? (plan.existingStatus ? "Existe um registro anterior elegível no histórico. Confira os contatos realizados antes de autorizar; nenhum reenvio é automático." : "Preparação consultada. Ainda falta confirmar a autorização do Bot e o consentimento.") : "Já existe um registro que impede nova tentativa. Consulte o histórico; nenhuma mensagem foi enviada por esta consulta.";
+      } catch (e) {
+        if (dialog.open) { status.textContent = "Preparação não confirmada."; error.textContent = e.message || "Não foi possível consultar a preparação."; }
+      } finally { busy = false; fresh.disabled = recover.disabled = false; update(); }
+    };
+    fresh.addEventListener("click", () => query(null));
+    recover.addEventListener("click", () => {
+      try {
+        if (input.value.length > 16000) throw Error("Dados muito extensos.");
+        const previous = JSON.parse(input.value);
+        if (!previous || typeof previous !== "object" || typeof previous.expiresAt !== "string") throw Error("Dados inválidos.");
+        query(previous);
+      } catch { error.textContent = "Cole somente os dados da preparação copiados anteriormente."; }
+    });
+    confirmed.addEventListener("change", update);
+    copy.addEventListener("click", async () => {
+      if (!usable()) { update(); return; }
+      try { await navigator.clipboard.writeText(JSON.stringify(plan)); showToast("Dados internos copiados. Nenhum envio foi iniciado."); }
+      catch { error.textContent = "Não foi possível copiar os dados da preparação."; }
+    });
+    find("[data-close-preparation]").addEventListener("click", () => dialog.close("cancel"));
+    dialog.querySelector("form").addEventListener("submit", event => {
+      event.preventDefault();
+      if (!usable() || !confirmed.checked || event.submitter !== send) { update(); error.textContent = "Confira novamente a autorização, o prazo e a versão."; return; }
+      dialog.close("send");
+    });
+    dialog.addEventListener("close", () => {
+      const chosen = dialog.returnValue === "send" && usable() && confirmed.checked ? plan : null;
+      plan = null; input.value = ""; dialog.remove(); resolve(chosen);
+    }, {once:true});
+    showStableSendDialog(dialog);
+  });
+}
+
 async function sendProposalWhatsAppViaZapi({ proposal, proposalUrl, message, title = "Proposta comercial" }) {
   const outcomeContext = {client: state.supabase, user: state.session?.user?.id};
   const approvalEnabled = await remoteProposalApprovalEnabled();
@@ -16214,6 +16351,13 @@ async function sendProposalWhatsAppViaZapi({ proposal, proposalUrl, message, tit
 
   const outboundMessage = appendBotWhatsAppNotice(message || buildProposalWhatsAppMessage(proposalUrl));
   const reviewedResponseAt = getOpportunityForItem({ opportunityId: proposal.oportunidade_id })?.ultima_resposta_cliente_em || null;
+  const payload = {proposalId:proposal.id,approved:true,reviewedResponseAt,reviewedRevision:Number(proposal.revision),phone,message:outboundMessage,proposalUrl,title};
+  const reviewSignature = getSendReviewSignature();
+  const isCurrent = () => outcomeContext.client === state.supabase && !!outcomeContext.user && outcomeContext.user === state.session?.user?.id &&
+    matchesReviewedProposalRevision(state.activeProposalId, state.editorProposalBase, {id:payload.proposalId,revision:payload.reviewedRevision}) &&
+    !hasUnsavedEditorChanges() && reviewSignature === getSendReviewSignature() &&
+    (getOpportunityForItem({opportunityId:proposal.oportunidade_id})?.ultima_resposta_cliente_em || null) === reviewedResponseAt;
+  let preparation = null;
   {
     const confirmed = await confirmClientSend({
       channel: "WhatsApp",
@@ -16221,10 +16365,20 @@ async function sendProposalWhatsAppViaZapi({ proposal, proposalUrl, message, tit
       title,
       message: outboundMessage, proposalUrl, proposal,
       action: "solicitar o envio pelo WhatsApp da Embaixada e registrar o resultado",
+      allowWhatsAppPreparation: true,
     });
     if (!confirmed) {
       showToast("Envio por WhatsApp cancelado.");
       return false;
+    }
+    if (confirmed === "prepare") {
+      if (!isCurrent() || state.sendLocks.whatsapp || proposalDispatchGuard() || hasPendingProposalWrite()) { showToast("A versão mudou ou há uma operação em andamento. Revise novamente."); return false; }
+      state.sendLocks.whatsapp = true;
+      try {
+        preparation = await reviewWhatsAppPreparation({client:outcomeContext.client,payload,expiry:whatsappPreparationExpiry(proposal),isCurrent});
+        if (!preparation || !isCurrent() || Date.parse(preparation.expiresAt) <= Date.now()) return false;
+      } catch (error) { showToast(error.message || "Não foi possível consultar a preparação."); return false; }
+      finally { state.sendLocks.whatsapp = false; }
     }
   }
 
@@ -16235,7 +16389,7 @@ async function sendProposalWhatsAppViaZapi({ proposal, proposalUrl, message, tit
     channel: "whatsapp",
     status: "pending",
     title,
-    detail: "Enviando proposta pela Z-API.",
+    detail: "Enviando proposta pelo Bot da Embaixada.",
     target: phone,
     meta: { proposalId: proposal?.id || "" },
   });
@@ -16243,16 +16397,7 @@ async function sendProposalWhatsAppViaZapi({ proposal, proposalUrl, message, tit
     showToast("Enviando proposta por WhatsApp...");
     const sendEditor = captureProposalSendEditor(proposal);
     const { data, error } = await state.supabase.functions.invoke("send-proposal-whatsapp", {
-      body: {
-        proposalId: proposal.id,
-        approved: true,
-        reviewedResponseAt,
-        reviewedRevision: proposal.revision,
-        phone,
-        message: outboundMessage,
-        proposalUrl,
-        title,
-      },
+      body: {...payload,...(preparation ? {preparation} : {})},
     });
 
     if (error || data?.ok !== true || ["paused", "failed", "uncertain"].includes(data?.deliveryStatus)) {
@@ -16260,9 +16405,9 @@ async function sendProposalWhatsAppViaZapi({ proposal, proposalUrl, message, tit
       const functionMessage = data?.message || (await getFunctionErrorMessage(error));
       updateIntegrationLog(logId, {
         status: functionMessage?.toLowerCase().includes("config") || functionMessage?.toLowerCase().includes("token") ? "config" : "error",
-        detail: functionMessage || "Não foi possível enviar pela Z-API. Confira a configuração.",
+        detail: functionMessage || "Não foi possível enviar pelo Bot. Confira o estado da autorização e o histórico.",
       });
-      showToast(functionMessage || "Não foi possível enviar pela Z-API. Confira a configuração.");
+      showToast(functionMessage || "Não foi possível enviar pelo Bot. Confira o estado da autorização e o histórico.");
       await reportProposalSendOutcome(proposal, "WhatsApp", data, error, outcomeContext);
       return false;
     }
@@ -16289,7 +16434,7 @@ async function sendProposalWhatsAppViaZapi({ proposal, proposalUrl, message, tit
       status: "error",
       detail: getHealthErrorMessage(error) || "Falha inesperada ao enviar WhatsApp.",
     });
-    showToast("Não foi possível enviar pela Z-API. Confira a conexão e tente novamente.");
+    showToast("Não foi possível confirmar o envio pelo Bot. Confira o histórico antes de qualquer nova tentativa.");
     await reportProposalSendOutcome(proposal, "WhatsApp", null, error, outcomeContext);
     return false;
   } finally {

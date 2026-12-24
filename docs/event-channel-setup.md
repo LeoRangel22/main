@@ -37,6 +37,16 @@ Nenhum canal é apresentado como homologado apenas porque o código foi publicad
    `READ_BY_ME` não é leitura do cliente. Os retornos são vinculados por ID do
    provedor e destinatário exato, nunca apenas por telefone.
 
+#### Preparar uma autorização comercial exata (política geral de gestor desligada)
+
+No editor da versão atual, use **Revisar e enviar · WhatsApp → Preparar ou recuperar autorização** após conferir a mensagem completa. **Consultar nova preparação** chama apenas o modo `prepare:true` do serviço existente (PR 78). A consulta não cria outbox, tentativa, autorização, mensagem, nem muda a etapa do funil. O prazo é limitado a 23 horas e ao prazo do link; a tela mostra a hora do Rio.
+
+**Copiar dados para autorização** copia, por ação explícita da equipe autenticada, a identidade completa com o destino e o texto revisados. É informação de cliente: use somente no procedimento administrativo privado do Bot, nunca em Git, comunicação externa ou logs. Não é credencial nem autorização. O proprietário verifica o consentimento real para `event_proposal` e o contexto exato, inclusive contatos feitos manualmente; então usa as funções protegidas já existentes `_eventsRecordConsent_` (somente com evidência válida) e `_eventsRegisterGrant_` (escopo novo, entrada exata, hash do destino calculado dentro do Bot, prazo compatível e referência da decisão). Não registrar consentimento presumido. A preparação não habilita flags nem altera o callback.
+
+Quando houver autorização exata vigente e consentimento, o vendedor reabre a mesma revisão se necessário, cola a preparação em **Recuperar uma preparação ainda válida**, revalida e escolhe **Enviar preparação autorizada**. Nenhum envio é automático; o backend compara novamente os hashes, contexto, prazo, última resposta e identidade, e o Bot aplica suas próprias autorizações, restrições e janela comercial. A identidade consultada não prova aceite do provedor; existência de registro aceito/incerto impede nova tentativa. Se a sessão, versão ou resposta mudar, revisar novamente. Não recuperar filas antigas nem usar histórico de outro cliente.
+
+O caminho de aprovação comercial pelo gestor designado, quando habilitado pela política, permanece separado e inalterado. A autorização técnica do Bot não altera a alçada comercial da Giovanna. A operação comercial entra em produção somente após escopo elegível e autorização específica; o modo de preparação pode ser publicado isoladamente sem ativar envio.
+
 #### Ponte de leitura do Bot
 
 Quando os dois callbacks pertencem ao Bot, use **Verificar ponte do Bot** e
