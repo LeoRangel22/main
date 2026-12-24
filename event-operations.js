@@ -413,8 +413,68 @@ function showOpsPlan(ids) {
     return eventOpsRpc("plan_event_opportunities",{opportunity_ids:items.map((i)=>i.opportunityId),owner_email:f.elements.owner.value,action_text:f.elements.action.value.trim(),due_at:due.toISOString()});
   });
 }
-function showOpsRecord(item) {
-  const id=crypto.randomUUID();const d=opsDialog("Registrar interação",`<p>${escapeHtml(item.name)}. Este registro não envia mensagens.</p><label>Tipo<select name="direction"><option value="inbound">Mensagem recebida</option><option value="outbound">Contato já enviado pela equipe</option><option value="internal">Nota interna</option></select></label><label>Canal<select name="channel"><option value="whatsapp">WhatsApp</option><option value="email">E-mail</option><option value="phone">Telefone</option><option value="note">Nota</option></select></label><label>Data e horário<input name="at" type="datetime-local" value="${opsLocalTime()}" required/></label><label>Mensagem / resumo<textarea name="body" rows="5" maxlength="6000" required></textarea></label><label class="event-ops-check" data-manual-confirm hidden><input name="sent" type="checkbox"/> Confirmo que este contato foi efetivamente realizado fora do sistema.</label>`,"Salvar registro",async(f)=>{if(f.elements.direction.value==="outbound"&&!f.elements.sent.checked)throw new Error("Confirme que o contato já foi realizado.");await eventOpsRpc("record_event_message",{target_opportunity:item.opportunityId,message_body:f.elements.body.value.trim(),message_channel:f.elements.channel.value,message_direction:f.elements.direction.value,message_at:new Date(f.elements.at.value).toISOString(),request_id:id});});
+// Manual interactions use the existing audited RPC. The optional plan is a
+// separate compare-and-set: an arriving reply or concurrent update wins.
+function manualContactReturnAt(item, at, now=Date.now()) {
+  const contacted=Date.parse(at), start=CommercialPriority.eventStart(item);
+  if (!Number.isFinite(contacted)||contacted>now) return null;
+  const expires=CommercialPriority.validity(item,now);
+  if (expires?.expired) return null;
+  const due=Math.min(contacted+864e5,Number.isFinite(start)?start-30*60000:Infinity,
+    expires?.expiresAt?Date.parse(expires.expiresAt)-30*60000:Infinity);
+  return due>now?new Date(due).toISOString():null;
+}
+async function recordCommercialOutbound(item,{channel,body,at,requestId}) {
+  const client=state.supabase,user=state.session?.user?.id;
+  const current=()=>user && client===state.supabase && user===state.session?.user?.id;
+  if(!current()||!item.opportunityId||!["whatsapp","email","phone"].includes(channel)||!body?.trim()||
+     !Number.isFinite(Date.parse(at))||Date.parse(at)>Date.now()||!requestId) throw Error("Confira o contato e a sessão antes de registrar.");
+  const active=getPipelineItems().find(i=>i.id===item.id&&i.kind===item.kind&&i.opportunityId===item.opportunityId);
+  if(!active||!["lead_recebido","proposta_pronta","proposta_enviada","negociacao"].includes(active.status)||active.stage==="desfecho_pendente")throw Error("A oportunidade mudou. Atualize o funil antes de registrar.");
+  const payload={target_opportunity:item.opportunityId,message_body:body.trim(),message_channel:channel,message_direction:"outbound",message_at:at,request_id:requestId};
+  let message;
+  if(QA_MODE)message=await eventOpsRpc("record_event_message",payload);
+  else {
+    const auth=await ensureTeamSessionForWrite("registrar o contato comercial");
+    if(!auth.ok||!current())throw Error(auth.message||"A sessão mudou. Atualize o funil.");
+    const recorded=await client.rpc("record_event_message",payload);
+    if(recorded.error)throw Error(recorded.error.message||"Não foi possível confirmar o contato.");
+    message=Array.isArray(recorded.data)?recorded.data.length===1?recorded.data[0]:null:recorded.data;invalidateCommercialDashboard();
+  }
+  if(!message||message.id!==requestId||message.opportunity_id!==item.opportunityId)throw Error("Registro não confirmado. Confira a conversa antes de repetir.");
+  let planned=false;
+  // Ready/negotiating proposals may have just been sent externally. Only waiting
+  // sales move to a next return, not an approved or closed event.
+  const due=manualContactReturnAt(active,at);
+  if(current()&&due&&["proposta_enviada","negociacao"].includes(active.status)&&!active.clientResponse) {
+    try {
+      const row=QA_MODE ? state.opportunities.find(o=>o.id===item.opportunityId) :
+        (await client.from("oportunidades").select("id,updated_at,status,ultimo_contato_em,ultima_resposta_cliente_em,proxima_acao,proxima_acao_em,metadata").eq("id",item.opportunityId).single()).data;
+      const contact=Date.parse(row?.ultimo_contato_em||""), response=Date.parse(row?.ultima_resposta_cliente_em||"");
+      if(current()&&row&&["proposta_enviada","negociacao"].includes(row.status)&&contact===Date.parse(at)&&
+          (!Number.isFinite(response)||response<contact)) {
+        const prior=Date.parse(row.proxima_acao_em||"");
+        // Keep a specific future plan chosen by the seller, never postpone it.
+        if(row.metadata?.next_action_source==="manual"&&prior>Date.now()&&prior<=Date.parse(due)) planned=true;
+        else {
+          const changes={proxima_acao:"Aguardar retorno do cliente",proxima_acao_em:due,
+            metadata:{...(row.metadata||{}),next_action_source:"manual",plan_changed_at:new Date().toISOString(),plan_changed_by:user}};
+          if(QA_MODE){Object.assign(row,changes);planned=true;}
+          else if(row.updated_at){
+            const result=await client.from("oportunidades").update(changes).eq("id",row.id).eq("updated_at",row.updated_at).select("id").single();
+            planned=!result.error&&result.data?.id===row.id;
+          }
+        }
+      }
+    }catch{/* The contact remains committed. A failed plan must never invite another contact. */}
+  }
+  if(current()) {
+    try {await loadCommercialInsights();await loadEventOperations();renderPipeline();}catch{/* Refresh separately; the recorded message is authoritative. */}
+  }
+  return {planned,message};
+}
+function showOpsRecord(item,{outbound=false}={}) {
+  const id=crypto.randomUUID();const d=opsDialog(outbound?"Registrar contato realizado":"Registrar interação",`<p>${escapeHtml(item.name)}. Este registro não envia mensagens.</p><label>Tipo<select name="direction"><option value="inbound" ${outbound?"":"selected"}>Mensagem recebida</option><option value="outbound" ${outbound?"selected":""}>Contato já enviado pela equipe</option><option value="internal">Nota interna</option></select></label><label>Canal<select name="channel"><option value="whatsapp">WhatsApp</option><option value="email">E-mail</option><option value="phone">Telefone</option><option value="note">Nota</option></select></label><label>Data e horário<input name="at" type="datetime-local" value="${rioManualContactTime().date+"T"+rioManualContactTime().time}" required/></label><label>Mensagem / resumo<textarea name="body" rows="5" maxlength="6000" required></textarea></label><label class="event-ops-check" data-manual-confirm ${outbound?"":"hidden"}><input name="sent" type="checkbox"/> Confirmo que este contato foi efetivamente realizado fora do sistema.</label>`,"Salvar registro",async(f)=>{if(f.elements.direction.value==="outbound"&&!f.elements.sent.checked)throw new Error("Confirme que o contato já foi realizado.");const at=new Date(f.elements.at.value+":00-03:00").toISOString();if(f.elements.direction.value==="outbound"&&["lead_recebido","proposta_pronta","proposta_enviada","negociacao"].includes(item.status)){const result=await recordCommercialOutbound(item,{channel:f.elements.channel.value,body:f.elements.body.value,at,requestId:id});showToast(result.planned?"Contato registrado. Próximo retorno agendado.":"Contato registrado. Confira o próximo passo.");}else await eventOpsRpc("record_event_message",{target_opportunity:item.opportunityId,message_body:f.elements.body.value.trim(),message_channel:f.elements.channel.value,message_direction:f.elements.direction.value,message_at:at,request_id:id});});
   d.querySelector('[name="direction"]').onchange=(e)=>{d.querySelector("[data-manual-confirm]").hidden=e.target.value!=="outbound";d.querySelector('[name="sent"]').checked=false;};
 }
 function getOpsContextSignature(item){const p=state.proposals.find((p)=>p.id===item.id);return JSON.stringify([item.id,p?.revision,item.status,item.date,item.time,item.guests,item.total,p?.snapshot?.event,p?.snapshot?.selectedItems,p?.snapshot?.totals,p?.snapshot?.generalTerms,p?.snapshot?.publicOfferOptions,getOpsIncoming(item)?.id,getOpportunityForItem(item)?.ultima_resposta_cliente_em,item.clientResponse,item.clientMessage]);}
