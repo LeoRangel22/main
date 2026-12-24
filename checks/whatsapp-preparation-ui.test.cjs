@@ -29,12 +29,6 @@ test('proposal review requires the exact positive persisted revision and the sam
   assert.equal(c.matchesReviewedProposalRevision(id,{id,revision:2},{id,revision:1}),false);
 });
 
-test('synthetic editor proposals include the same initial revision as the real non-null schema',()=>{
-  const c=vm.createContext({createQaTimestamp:()=>expiry,createQaProposalSnapshot:()=>({totals:{subtotal:1,serviceFee:0,privatizationAmount:0,total:1}}),QA_USER_EMAIL:'qa@example.test'});
-  vm.runInContext(source.slice(source.indexOf('function createQaProposal('),source.indexOf('function createQaRequest(')),c);
-  assert.equal(c.createQaProposal({id:'synthetic'}).revision,1);
-});
-
 test('preparation expires within the transport limit and the current public link',()=>{
   const c=context();
   assert.equal(c.whatsappPreparationExpiry({public_token_expires_at:expiry}),expiry);

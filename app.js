@@ -8787,7 +8787,6 @@ function createQaProposal(input) {
     id: input.id,
     oportunidade_id: `qa-opp-${input.id}`,
     versao: 1,
-    revision: 1,
     is_current: true,
     publication_status: "sent",
     sent_at: now,

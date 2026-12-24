@@ -1,16 +1,17 @@
 const {test,expect}=require('@playwright/test');
 const {expectNoHorizontalOverflow}=require('./support');
 
-async function prepare(page) {
+async function prepare(page,{persistedRevision=false}={}) {
   await page.goto('/index.html?qa=1');
-  await page.evaluate(()=>{
+  await page.evaluate(persistedRevision=>{
+    if(persistedRevision) state.proposals.find(row=>row.id==='qa-proposal-sem-resposta').revision=1;
     openSavedProposal('qa-proposal-sem-resposta');
     window.previewCalls=[];
     state.supabase.functions.invoke=async(name,{body})=>{
       window.previewCalls.push({name,body:structuredClone(body)});
       return {data:{ok:false,message:'Simulated delivery disabled'},error:null};
     };
-  });
+  },persistedRevision);
 }
 
 for(const width of [320,390,1440])test(`client preview is separate, exact and cancellable at ${width}px`,async({page})=>{
@@ -44,7 +45,7 @@ for(const width of [320,390,1440])test(`client preview is separate, exact and ca
 });
 
 test('WhatsApp simulation receives exactly the preview including the human-contact notice',async({page})=>{
-  await prepare(page);
+  await prepare(page,{persistedRevision:true});
   const expected=await page.evaluate(()=>{
     const message='Ola, cliente de teste!\n\nConfira a proposta: https://example.test/proposta';
     window.previewAttempt=sendProposalWhatsAppViaZapi({proposal:getActiveProposal(),proposalUrl:'https://example.test/proposta',message});
