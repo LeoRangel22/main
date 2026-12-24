@@ -62,3 +62,24 @@ test('mudança de contexto bloqueia o envio mesmo depois da consulta',async({pag
   await expect(page.getByRole('button',{name:'Enviar preparação autorizada'})).toBeDisabled();
   expect(await page.evaluate(()=>window.requests.length)).toBe(1);
 });
+
+test('uma revisão ausente não permite confirmar nem preparar o WhatsApp no editor real',async({page})=>{
+  await page.route('https://**',route=>route.abort());
+  await page.goto('/index.html?qa=1');
+  await page.evaluate(()=>{
+    const p=state.proposals.find(row=>row.id==='qa-proposal-sem-resposta');
+    delete p.revision;
+    openSavedProposal(p.id);
+    window.preparationCalls=[];
+    state.supabase.functions.invoke=async(name,options)=>{window.preparationCalls.push({name,options});return{data:{ok:false}};};
+    window.preparationAttempt=sendProposalWhatsAppViaZapi({proposal:getActiveProposal(),proposalUrl:'https://example.invalid/proposta',message:'Mensagem sintética para revisão.'});
+  });
+  const dialog=page.locator('.send-confirm-dialog');
+  await dialog.locator('input[type=checkbox]').check();
+  await dialog.getByRole('button',{name:'Preparar ou recuperar autorização'}).click();
+  await expect(dialog.getByRole('alert')).toContainText('A proposta ou a sessão mudou');
+  await expect(dialog.getByRole('button',{name:'Confirmar envio',exact:true})).toBeDisabled();
+  await expect(dialog.getByRole('button',{name:'Preparar ou recuperar autorização'})).toBeDisabled();
+  await dialog.getByRole('button',{name:'Cancelar',exact:true}).click();
+  expect(await page.evaluate(async()=>[await window.preparationAttempt,window.preparationCalls])).toEqual([false,[]]);
+});

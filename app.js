@@ -8787,6 +8787,7 @@ function createQaProposal(input) {
     id: input.id,
     oportunidade_id: `qa-opp-${input.id}`,
     versao: 1,
+    revision: 1,
     is_current: true,
     publication_status: "sent",
     sent_at: now,
@@ -15874,11 +15875,19 @@ function buildProposalWhatsAppMessage(proposalUrl) {
   return renderCommunicationTemplateText(template.whatsappBody, context, proposalUrl);
 }
 
+function matchesReviewedProposalRevision(activeId, editorBase, proposal) {
+  const revision = Number(proposal?.revision);
+  return Boolean(proposal?.id && activeId === proposal.id && editorBase?.id === proposal.id &&
+    Number.isSafeInteger(revision) && revision > 0 && Number(editorBase.revision) === revision);
+}
+
 function confirmClientSend({ channel, destination, title = "Proposta comercial", action = "enviar", message = "", subject = "", html = "", sender = "", replyTo = "", proposalUrl = "", proposal = null, reviewAtConfirmation = false, allowWhatsAppPreparation = false }) {
   const signature = getSendReviewSignature();
   const reviewClient = state.supabase, reviewUser = state.session?.user?.id;
-  const sameEmailContext = () => (channel !== "E-mail" && !allowWhatsAppPreparation) || (state.supabase === reviewClient && state.session?.user?.id === reviewUser &&
-    (!proposal || (state.activeProposalId === proposal.id && Number(state.editorProposalBase?.revision) === Number(proposal.revision))));
+  const reviewIdentity = proposal ? {id:proposal.id,revision:proposal.revision} : null;
+  const sameReviewedContext = () => (channel !== "E-mail" && !allowWhatsAppPreparation) || (state.supabase === reviewClient && state.session?.user?.id === reviewUser &&
+    (!reviewIdentity || (allowWhatsAppPreparation ? matchesReviewedProposalRevision(state.activeProposalId, state.editorProposalBase, reviewIdentity) :
+      state.activeProposalId === reviewIdentity.id && Number(state.editorProposalBase?.revision) === Number(reviewIdentity.revision))));
   const clientName = fields.clientName.value.trim() || "cliente";
   const eventType = getCurrentEventType();
   const eventDate = fields.eventDate.value || getEventDateLabel();
@@ -15971,7 +15980,7 @@ function confirmClientSend({ channel, destination, title = "Proposta comercial",
     if (emailFrame) emailFrame.srcdoc = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:;">' + html;
     dialog.querySelector("form").addEventListener("submit", (event) => {
       if (event.submitter?.value !== "confirm" && !(allowWhatsAppPreparation && event.submitter?.value === "prepare")) return;
-      if (!sameEmailContext() || signature !== getSendReviewSignature() || (reviewAtConfirmation && !getProposalReviewSummary().ready)) {
+      if (!sameReviewedContext() || signature !== getSendReviewSignature() || (reviewAtConfirmation && !getProposalReviewSummary().ready)) {
         event.preventDefault();
         dialog.querySelector(".send-confirm-error").textContent = "A proposta ou a sessão mudou. Volte e revise a versão atual.";
         dialog.querySelector('[value="confirm"]').disabled = true;
@@ -15983,7 +15992,7 @@ function confirmClientSend({ channel, destination, title = "Proposta comercial",
     dialog.addEventListener("close", () => {
       const unchanged = signature === getSendReviewSignature();
       if (["confirm", "prepare"].includes(dialog.returnValue) && !unchanged) showToast("Os dados mudaram. Revise a mensagem novamente antes de enviar.");
-      const valid = unchanged && sameEmailContext() && Boolean(message.trim()) && (!reviewAtConfirmation || isSendReviewApproved());
+      const valid = unchanged && sameReviewedContext() && Boolean(message.trim()) && (!reviewAtConfirmation || isSendReviewApproved());
       resolve(valid && allowWhatsAppPreparation && dialog.returnValue === "prepare" ? "prepare" : valid && dialog.returnValue === "confirm");
       dialog.remove();
     }, { once: true });
@@ -16346,7 +16355,7 @@ async function sendProposalWhatsAppViaZapi({ proposal, proposalUrl, message, tit
   const payload = {proposalId:proposal.id,approved:true,reviewedResponseAt,reviewedRevision:Number(proposal.revision),phone,message:outboundMessage,proposalUrl,title};
   const reviewSignature = getSendReviewSignature();
   const isCurrent = () => outcomeContext.client === state.supabase && !!outcomeContext.user && outcomeContext.user === state.session?.user?.id &&
-    state.activeProposalId === proposal.id && Number(state.editorProposalBase?.revision) === payload.reviewedRevision &&
+    matchesReviewedProposalRevision(state.activeProposalId, state.editorProposalBase, {id:payload.proposalId,revision:payload.reviewedRevision}) &&
     !hasUnsavedEditorChanges() && reviewSignature === getSendReviewSignature() &&
     (getOpportunityForItem({opportunityId:proposal.oportunidade_id})?.ultima_resposta_cliente_em || null) === reviewedResponseAt;
   let preparation = null;
