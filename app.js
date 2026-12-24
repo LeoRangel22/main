@@ -12853,8 +12853,6 @@ function renderPipelineCard(item) {
       ${reopenButton}
       ${outcomeButton}
       ${item.opportunityId ? `<button class="secondary" type="button" data-open-conversation="${escapeHtml(item.opportunityId)}">Conversa</button>` : ""}
-      ${item.opportunityId && !needsOutcome && ["proposta_enviada","negociacao","proposta_pronta"].includes(item.status) ? `<button class="secondary" type="button" data-record-commercial-contact="${escapeHtml(item.id)}" data-contact-kind="${escapeHtml(item.kind)}">Registrar contato</button>` : ""}
-      ${item.kind==="proposal" && salesStage?.id==="preparation" && canRegisterManualProposalSend(state.proposals.find(p=>p.id===item.id)) ? `<button class="secondary" type="button" data-register-commercial-send="${escapeHtml(item.id)}">Registrar envio manual</button>` : ""}
       ${item.pendingDraftId ? `<button class="secondary" type="button" data-proposal-id="${escapeHtml(item.pendingDraftId)}">Continuar V${escapeHtml(item.pendingDraftVersion || "")}</button>` : ""}
       ${openButton}
     </span>
@@ -12918,6 +12916,8 @@ function renderPipelineCard(item) {
           <small class="pipeline-card-reference-bottom">${escapeHtml(item.reference || "Sem referência")}</small>
           ${salesState && !item.isDraft && item.kind==="proposal" && ["waiting","negotiating","preparation"].includes(salesState.id) && !item.hasSignalProof && !operationStatuses.has(item.status) ?
             `<details><summary>Mais</summary><button type="button" data-review-deposit="${escapeHtml(item.id)}">Conferir sinal antes do aceite</button></details>` : ""}
+          ${item.opportunityId && !needsOutcome && ["proposta_enviada","negociacao","proposta_pronta"].includes(item.status) ? `<button class="secondary" type="button" data-record-commercial-contact="${escapeHtml(item.id)}" data-contact-kind="${escapeHtml(item.kind)}">Registrar contato</button>` : ""}
+          ${item.kind==="proposal" && salesStage?.id==="preparation" && canRegisterManualProposalSend(state.proposals.find(p=>p.id===item.id)) ? `<button class="secondary" type="button" data-register-commercial-send="${escapeHtml(item.id)}">Registrar envio manual</button>` : ""}
           ${managementActions}
         </div>
       </details>
@@ -16132,7 +16132,7 @@ function proposalSendOutcome(data, error) {
     return {status:"invalid_destination", title:"WhatsApp não enviado", message:"Confira o número completo com o código do país. No Brasil, use +55, DDD e celular. Para o Chile, use +56 9 e oito dígitos. Revise o destinatário antes de enviar."};
   }
   if (data?.deliveryStatus === "failed") return {status:"failed",title:"Envio não aceito pelo provedor",message:"Confira o diagnóstico na Central de comunicação. Nenhum envio aceito ou entrega foi comprovado; se usar outro canal, registre o contato real."};
-  if (data?.deliveryStatus === "paused") return {status: "paused", title: "Envio pausado antes da tentativa", message: "O envio automático não foi realizado. Confira a configuração e a revisão da proposta; se usar outro canal, registre o envio manual."};
+  if (data?.deliveryStatus === "paused") return {status: "paused", title: "Proposta não enviada: canal pausado", message: "O envio automático não foi realizado; nenhuma tentativa de transporte foi iniciada. Confira a configuração e a revisão da proposta. Se usar outro canal, use a opção de registrar o envio manual."};
   return {status: "uncertain", title: "Envio não confirmado", message: "Confira a conversa e o histórico antes de tentar novamente. A proposta não avança no funil sem um registro de envio aceito ou uma confirmação de envio manual."};
 }
 
