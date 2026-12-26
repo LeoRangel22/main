@@ -53,6 +53,16 @@ async function loadOpsChannelDiagnostics({request=false}={}){
 const integrationRuntimeLabels={unknown:'Não foi possível comprovar',disabled:'Desativada',blocked:'Configuração privada pendente',not_observed:'Sem consulta concluída registrada',stale:'Consulta antiga; atualização necessária',degraded:'Consulta recente com eventos em quarentena',observed:'Consulta autenticada recente'};
 // The quick health check reads existing evidence only. A configured sender must
 // never stand in for delivery receipts or for a recent inbox synchronization.
+function mailboxMetadataReview(runtime){
+ if(!validIntegrationRuntime(runtime)||Date.now()-Date.parse(runtime.observed_at)>15*60000)return null;
+ const r=runtime.mailbox.metadata_review,observed=Date.parse(runtime.observed_at);
+ if(!r||!Number.isFinite(Date.parse(r.since))||Date.parse(r.since)>observed||
+    !Number.isSafeInteger(r.total)||!Number.isSafeInteger(r.recent)||r.total<0||r.recent<0||r.recent>r.total||runtime.mailbox.enabled!==true)return null;
+ return r;
+}
+function mailboxMetadataReviewText(r){
+ return r?`${r.recent} registro(s) nos últimos 7 dias de captura; ${r.total} desde ${formatSavedAt(r.since)}. São metadados sem vínculo seguro, não respostas de clientes confirmadas. Consulte a caixa de Eventos para conferir manualmente, sem recuperar ou associar por suposição.`:'Contagem de metadados sem vínculo seguro indisponível neste recorte; isso não significa zero.';
+}
 function systemHealthChannelChecks(health,diagnostics){
  const rows=[];
  const delivery=Array.isArray(health)?health.filter(c=>c?.provider==='zepto'):[];
@@ -71,6 +81,8 @@ function systemHealthChannelChecks(health,diagnostics){
   const tone=status==='observed'?'ok':['stale','blocked','not_observed'].includes(status)?'error':'warning';
   rows.push({status:tone,label,title:integrationRuntimeLabels[status],detail:(item?.last_success_at?`Última consulta concluída: ${formatSavedAt(item.last_success_at)}. `:'')+(key==='mailbox'?'A resposta só entra na proposta quando o vínculo com o envio e a versão é seguro.':'A ponte deve pertencer ao Bot verificado. Não substitua os callbacks existentes.')});
  }
+ const review=mailboxMetadataReview(runtime);
+ rows.push({status:review&&review.total===0?'ok':'warning',label:'Evidências sem vínculo por e-mail',title:review?'Metadados da captura atual':'Contagem não comprovada',detail:mailboxMetadataReviewText(review)});
  return rows;
 }
 function validIntegrationRuntime(runtime){
@@ -93,7 +105,8 @@ function renderIntegrationRuntime(runtime,unavailable=false){
   return `<article class="event-ops-row" data-integration-health="${key}" data-health-state="${status}"><span><strong>${label}</strong><small>${integrationRuntimeLabels[status]}</small>${item?.last_success_at?`<small>Última consulta concluída: ${escapeHtml(formatSavedAt(item.last_success_at))}</small>`:''}</span></article>`;
  }).join('');
  const quarantined=current?runtime.bridge.quarantined_total:0;
- return `<h4>Execução e frescor</h4><p>Conexão, consulta autenticada, entrega e resposta são evidências diferentes. Esta leitura não ativa canais nem envia mensagens.</p><div class="event-ops-list">${rows}</div>${quarantined?`<p role="status" data-bridge-quarantine>${quarantined} evento(s) antigo(s) em quarentena técnica, sem aplicar à proposta atual. Os demais eventos válidos podem continuar; não reenvie o histórico para resolver este aviso.</p>`:''}`;
+ const review=current?mailboxMetadataReview(runtime):null;
+ return `<h4>Execução e frescor</h4><p>Conexão, consulta autenticada, entrega e resposta são evidências diferentes. Esta leitura não ativa canais nem envia mensagens.</p><div class="event-ops-list">${rows}</div>${`<p role="status" data-mailbox-review-summary>${escapeHtml(mailboxMetadataReviewText(review))}</p>`}${quarantined?`<p role="status" data-bridge-quarantine>${quarantined} evento(s) antigo(s) em quarentena técnica, sem aplicar à proposta atual. Os demais eventos válidos podem continuar; não reenvie o histórico para resolver este aviso.</p>`:''}`;
 }
 function renderOpsChannelDiagnostics(){
  const cache=readinessCache('channels');
