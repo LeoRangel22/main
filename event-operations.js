@@ -74,12 +74,23 @@ function getOpsExecutionEntries(items=getOpsItems(), now=new Date()) {
       entries.push({key:`outcome:${item.id}`,kind:'outcome',item,name:item.name,date:item.date||'',score:40,reason:'Data passada · confirmar o desfecho com a equipe',owner:plan.owner||'Equipe responsável'});continue;
     }
     if(past)continue;
-    const handoff=eventOps.handoffs.find(h=>h.proposal_id===p?.id&&h.opportunity_id===item.opportunityId);
+    const handoff=p&&eventOps.handoffs.find(h=>h.proposal_id===p.id&&h.opportunity_id===item.opportunityId&&h.status==='active');
     const tasks=handoff?eventOps.handoffTasks.filter(t=>t.opportunity_id===item.opportunityId&&Number(t.source_version)===Number(handoff.version)):[];
     const incomplete=tasks.filter(t=>t.status!=='done'||!t.acknowledged_at);
-    if(operationStatuses.has(item.status)&&(!item.date||item.date<=horizon)){
-      const reason=!handoff?'Prontidão sem checklist carregado':incomplete.length?`${incomplete.length} tarefas sem conclusão ou ciência`:handoff.changes_pending?'Alterações operacionais sem ciência':'Revisar liberação da operação';
-      entries.push({key:`operation:${item.id}`,kind:'operation',item,name:item.name,date:item.date||'',score:item.date===today?150:120,reason,owner:plan.owner||'Equipe operacional'});
+    const unassigned=tasks.filter(t=>t.status!=='done'&&!String(t.responsible_name||'').trim());
+    const reservation=p&&eventOps.reservations.find(r=>r.opportunity_id===item.opportunityId&&r.proposal_id===p.id&&r.status==='confirmed');
+    const near=!item.date||item.date<=horizon;
+    if(operationStatuses.has(item.status)){
+      const issues=[];
+      if(!reservation)issues.push('Reserva desta versão não confirmada nos dados carregados');
+      if(!handoff||!tasks.length)issues.push('Prontidão sem checklist ativo carregado');
+      if(incomplete.length)issues.push(`${incomplete.length} tarefas sem conclusão ou ciência`);
+      if(unassigned.length)issues.push(`${unassigned.length} tarefas sem responsável nominal`);
+      if(handoff?.changes_pending)issues.push('Alterações operacionais sem ciência');
+      if(near||issues.length){
+        const reason=issues.join(' · ')||'Revisar liberação da operação';
+        entries.push({key:`operation:${item.id}`,kind:'operation',item,name:item.name,date:item.date||'',score:item.date===today?150:near?120:!reservation?100:70,reason,owner:plan.owner||'Equipe operacional'});
+      }
     }
     if(!operationStatuses.has(item.status)){
       const critical=!!item.date&&item.date<=tomorrow;
