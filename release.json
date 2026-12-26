@@ -1,6 +1,6 @@
 {
-  "commit": "4736b26162fe6cce568efe047d22a47333913b05",
-  "schemaHead": "20261213233000_event_margin_review.sql",
+  "commit": "a984d913ca800fcd306709f045b6794f47199f1c",
+  "schemaHead": "20261226193610_mailbox_metadata_review_summary.sql",
   "supabaseVersion": "2.57.4",
   "assets": {
     "historical-crm.js": "9fb4cccbd1e2c1001c511342b0d29989751c8c09af24cb20ffe954b03f993558",
@@ -24,7 +24,7 @@
     "aditivos.js": "bd917e4792c3b1d8d9afff977e1454ed41f3570811945b8fccab80f065761775",
     "amendment-ui.js": "9a74eae2250de13a35378d2aa4beceb1fb25f81c0023db28086674f3ee6e30f4",
     "amendment.css": "2d1c75bf1432f318407aaba95c52850c4d0803926b533cc2419e960d898b5ffb",
-    "index.html": "832c11a5723ce53217246390d7839556d07041675121951be5d90843f1ec01a8",
+    "index.html": "338613f7b9bab4ba74c70c8de53929906769fae49ed15f146c0c30e0e5d6473b",
     "aprovacoes.html": "a821d0dec554a28be5f122c68b169697ae7711e6e0e2e5f7bbaf1b35394d80d0",
     "aprovacoes.js": "44967ae560174a8ebb65bbecd1ed7ca46fd380644ce94a8a44f04a8232c9d93b",
     "approval-config.js": "4067d25492a129f829e7626027946cbbb63b704a16ca7151b5a5fc58b626d310",
@@ -38,8 +38,8 @@
     "tokens.css": "7d59090effb001d730b8db75ebdbd096d7154232179130d42e1ee7cea6682da9",
     "styles.css": "57c1dbd312a8648f203534118aeef72ee3697f80bd40b3a0d6ab15a470beb682",
     "app.js": "f9220f7b6749c0962cdd255ec0617e946f2cad62c1985d95a2acd9902e060745",
-    "event-readiness.js": "b5319f058714940d211ffc623e78509c9e23f04fb4a16ed4bebbd5d900e738e1",
-    "event-operations.js": "c1abebb8fdb5ed35ad2dccb9a3ff8d50f4c77757a3c123b5cadac4b4cee5e1c9",
+    "event-readiness.js": "dced1ef15928bed439d625787c7f1c96be26bfbe22e1c8ca0932c40ed9591c9b",
+    "event-operations.js": "e752013e165d76dbd4b3a94156e3b09267fef6f376d7da96f0401db42fae33f7",
     "analytics.js": "0ad4d90cb1097a990df4a98efa5800cb6d52fb5e82d1c7e25fedde7b41e2f278",
     "form-guidance.js": "51311f186fe1dd722a6f896273a0e4e71fcd38e74eef9c0ae80084374b0440b5",
     "formulario.js": "36b23008d36b67d28483e7c545b76e5bf758554f810a0d821d836d9ea90ca6c5",

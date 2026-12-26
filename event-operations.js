@@ -40,6 +40,18 @@ async function loadOpsExecution({force=false}={}) {
   });
   return cache.pending;
 }
+// An older recorded send is evidence to reconcile, not permission to contact again.
+function opsPreviousSendToReconcile(item,proposals,now=new Date()){
+ if(item.kind!=='proposal'||item.isCurrentVersion!==true||item.publicationStatus!=='ready'||!item.opportunityId||item.pendingDraftId)return null;
+ const p=proposals.find(p=>p.id===item.id&&p.oportunidade_id===item.opportunityId);
+ const version=Number(p?.versao),prior=Number(item.previousSentVersion);
+ if(!p||p.is_current!==true||p.publication_status!=='ready'||!['proposta_pronta','negociacao'].includes(p.status)||p.journey_booked_locked||
+    p.snapshot?.amendmentOf||p.snapshot?.pagamentoSinal||p.snapshot?.pagamentoRestante||item.hasSignalProof||item.hasRemainingPayment||item.hasRemainingProof||
+    ['confirmar','cancelar'].includes(p.cliente_resposta||p.snapshot?.clienteResposta?.acao)||
+    !Number.isSafeInteger(version)||version!==Number(item.version)||!Number.isSafeInteger(prior)||prior<=0||prior>=version)return null;
+ const previous=proposals.find(r=>r.id!==p.id&&r.oportunidade_id===p.oportunidade_id&&r.publication_status==='sent'&&Number(r.versao)===prior&&Number.isFinite(Date.parse(r.sent_at))&&Date.parse(r.sent_at)<=+now);
+ return previous?{version,prior}:null;
+}
 function getOpsExecutionEntries(items=getOpsItems(), now=new Date()) {
   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(now);
   const horizon=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date(now.getTime()+7*864e5));
@@ -62,17 +74,32 @@ function getOpsExecutionEntries(items=getOpsItems(), now=new Date()) {
       entries.push({key:`outcome:${item.id}`,kind:'outcome',item,name:item.name,date:item.date||'',score:40,reason:'Data passada · confirmar o desfecho com a equipe',owner:plan.owner||'Equipe responsável'});continue;
     }
     if(past)continue;
-    const handoff=eventOps.handoffs.find(h=>h.proposal_id===p?.id&&h.opportunity_id===item.opportunityId);
+    const handoff=p&&eventOps.handoffs.find(h=>h.proposal_id===p.id&&h.opportunity_id===item.opportunityId&&h.status==='active');
     const tasks=handoff?eventOps.handoffTasks.filter(t=>t.opportunity_id===item.opportunityId&&Number(t.source_version)===Number(handoff.version)):[];
     const incomplete=tasks.filter(t=>t.status!=='done'||!t.acknowledged_at);
-    if(operationStatuses.has(item.status)&&(!item.date||item.date<=horizon)){
-      const reason=!handoff?'Prontidão sem checklist carregado':incomplete.length?`${incomplete.length} tarefas sem conclusão ou ciência`:handoff.changes_pending?'Alterações operacionais sem ciência':'Revisar liberação da operação';
-      entries.push({key:`operation:${item.id}`,kind:'operation',item,name:item.name,date:item.date||'',score:item.date===today?150:120,reason,owner:plan.owner||'Equipe operacional'});
+    const unassigned=tasks.filter(t=>t.status!=='done'&&!String(t.responsible_name||'').trim());
+    const reservation=p&&eventOps.reservations.find(r=>r.opportunity_id===item.opportunityId&&r.proposal_id===p.id&&r.status==='confirmed');
+    const near=!item.date||item.date<=horizon;
+    if(operationStatuses.has(item.status)){
+      const issues=[];
+      if(!reservation)issues.push('Reserva desta versão não confirmada nos dados carregados');
+      if(!handoff||!tasks.length)issues.push('Prontidão sem checklist ativo carregado');
+      if(incomplete.length)issues.push(`${incomplete.length} tarefas sem conclusão ou ciência`);
+      if(unassigned.length)issues.push(`${unassigned.length} tarefas sem responsável nominal`);
+      if(handoff?.changes_pending)issues.push('Alterações operacionais sem ciência');
+      if(near||issues.length){
+        const reason=issues.join(' · ')||'Revisar liberação da operação';
+        entries.push({key:`operation:${item.id}`,kind:'operation',item,name:item.name,date:item.date||'',score:item.date===today?150:near?120:!reservation?100:70,reason,owner:plan.owner||'Equipe operacional'});
+      }
     }
     if(!operationStatuses.has(item.status)){
       const critical=!!item.date&&item.date<=tomorrow;
       const incoming=getOpsIncoming(item);
-      if(critical||plan.overdue||!plan.owner||!plan.due||incoming){
+      const reconcile=opsPreviousSendToReconcile(item,state.proposals,now);
+      if(reconcile){
+        entries.push({key:`reconcile:${item.id}`,kind:'reconcile',item,name:item.name,date:item.date||'',score:115,reason:`V${reconcile.prior} consta enviada; V${reconcile.version} sem envio registrado. Conferir a versão antes de contatar.`,owner:plan.owner||'Eventos'});
+      }
+      if(critical||incoming||(!reconcile&&(plan.overdue||!plan.owner||!plan.due))){
         entries.push({key:`contact:${item.id}`,kind:'contact',item,name:item.name,date:item.date||'',score:critical?(item.date===today?145:135):incoming?125:80,reason:critical?'Data crítica · conferir aceite, sinal, reserva e desfecho com a equipe antes de qualquer contato':incoming?'Resposta do cliente aguardando atendimento':plan.overdue?'Próximo contato vencido':!plan.owner?'Definir responsável':'Definir próximo contato',owner:plan.owner||'Sem responsável'});
       }
     }
@@ -82,7 +109,7 @@ function getOpsExecutionEntries(items=getOpsItems(), now=new Date()) {
 function renderOpsExecution(items) {
   const cache=opsExecutionState(),entries=getOpsExecutionEntries(items),filter=eventOps.executionFilter||'all';
   const selected=entries.filter(e=>filter==='all'||e.kind===filter),limit=eventOps.executionLimit||20;
-  return `<h3>Executar agora</h3><p>Confira as evidências antes de agir. Pagamento, decisão, ciência e desfecho exigem confirmação da pessoa responsável.</p><p role="status">${escapeHtml(cache.error||(cache.pending?'Atualizando aprovações…':cache.loadedAt?'Aprovações atualizadas em '+formatSavedAt(new Date(cache.loadedAt).toISOString()):QA_MODE?'Ambiente de testes · sem ações externas':'Aprovações ainda não carregadas.'))} <a href="./aprovacoes.html">Abrir Aprovações</a></p><nav aria-label="Filtrar execução">${[['all','Todas'],['approval','Aprovações'],['finance','Sinal'],['operation','Prontidão'],['contact','Contatos'],['outcome','Desfechos']].map(([id,label])=>`<button class="secondary" type="button" data-ops-execution-filter="${id}" aria-pressed="${filter===id}">${label} (${id==='all'?entries.length:entries.filter(e=>e.kind===id).length})</button>`).join('')}</nav><p>${selected.length} pendências · exibindo até ${limit}. A mesma oportunidade pode exigir ações de setores diferentes.</p><div class="event-ops-list">${selected.slice(0,limit).map(e=>`<article class="event-ops-row" data-execution-kind="${e.kind}"><span><strong>${escapeHtml(e.name)}</strong><small>${escapeHtml(e.date||'Sem data')} · ${escapeHtml(e.owner)}</small><small>${escapeHtml(e.reason)}</small>${e.kind==='finance'&&e.item.hasSignalProof?`<button class="secondary" type="button" data-load-proof="${escapeHtml(e.item.id)}" data-proof-type="signal">Ver comprovante</button>`:''}</span>${e.kind==='approval'?`<a class="secondary" href="./aprovacoes.html?id=${encodeURIComponent(e.request.id)}">${new Date(e.request.expires_at)<=new Date()?'Revisar expiração':'Revisar aprovação'}</a>`:e.kind==='outcome'?`<button class="secondary" type="button" data-ops-outcome="${escapeHtml(e.item.id)}" data-kind="${escapeHtml(e.item.kind)}">Registrar desfecho</button>`:e.kind==='finance'&&isSignalSession()?`<button class="primary" type="button" data-ops-validate-signal="${escapeHtml(e.item.id)}">Conferir sinal no banco</button>`:`<button class="secondary" type="button" data-ops-work="${escapeHtml(e.item.opportunityId)}">Revisar evento</button>`}</article>`).join('')||'<p>Nenhuma pendência neste filtro.</p>'}</div>${selected.length>limit?'<button class="secondary" type="button" data-ops-execution-more>Mostrar mais 20</button>':''}`;
+  return `<h3>Executar agora</h3><p>Confira as evidências antes de agir. Pagamento, decisão, ciência e desfecho exigem confirmação da pessoa responsável.</p><p role="status">${escapeHtml(cache.error||(cache.pending?'Atualizando aprovações…':cache.loadedAt?'Aprovações atualizadas em '+formatSavedAt(new Date(cache.loadedAt).toISOString()):QA_MODE?'Ambiente de testes · sem ações externas':'Aprovações ainda não carregadas.'))} <a href="./aprovacoes.html">Abrir Aprovações</a></p><nav aria-label="Filtrar execução">${[['all','Todas'],['approval','Aprovações'],['finance','Sinal'],['operation','Prontidão'],['reconcile','Conciliar envio'],['contact','Contatos'],['outcome','Desfechos']].map(([id,label])=>`<button class="secondary" type="button" data-ops-execution-filter="${id}" aria-pressed="${filter===id}">${label} (${id==='all'?entries.length:entries.filter(e=>e.kind===id).length})</button>`).join('')}</nav><p>${selected.length} pendências · exibindo até ${limit}. A mesma oportunidade pode exigir ações de setores diferentes.</p><div class="event-ops-list">${selected.slice(0,limit).map(e=>`<article class="event-ops-row" data-execution-kind="${e.kind}"><span><strong>${escapeHtml(e.name)}</strong><small>${escapeHtml(e.date||'Sem data')} · ${escapeHtml(e.owner)}</small><small>${escapeHtml(e.reason)}</small>${e.kind==='finance'&&e.item.hasSignalProof?`<button class="secondary" type="button" data-load-proof="${escapeHtml(e.item.id)}" data-proof-type="signal">Ver comprovante</button>`:''}</span>${e.kind==='approval'?`<a class="secondary" href="./aprovacoes.html?id=${encodeURIComponent(e.request.id)}">${new Date(e.request.expires_at)<=new Date()?'Revisar expiração':'Revisar aprovação'}</a>`:e.kind==='outcome'?`<button class="secondary" type="button" data-ops-outcome="${escapeHtml(e.item.id)}" data-kind="${escapeHtml(e.item.kind)}">Registrar desfecho</button>`:e.kind==='finance'&&isSignalSession()?`<button class="primary" type="button" data-ops-validate-signal="${escapeHtml(e.item.id)}">Conferir sinal no banco</button>`:e.kind==='reconcile'?`<button class="secondary" type="button" data-ops-reconcile="${escapeHtml(e.item.id)}">Conferir versão</button>`:`<button class="secondary" type="button" data-ops-work="${escapeHtml(e.item.opportunityId)}">Revisar evento</button>`}</article>`).join('')||'<p>Nenhuma pendência neste filtro.</p>'}</div>${selected.length>limit?'<button class="secondary" type="button" data-ops-execution-more>Mostrar mais 20</button>':''}`;
 }
 async function validateOpsSignal(proposalId,{revalidateLegacy=false,confirmStage=false}={}) {
   if(!isSignalSession())throw Error('Registro do sinal restrito à equipe autorizada de Eventos, Financeiro ou gestor.');
@@ -531,6 +558,12 @@ async function handleEventOpsClick(e) {
   if(e.target.closest('[data-ops-execution-more]')){eventOps.executionLimit=(eventOps.executionLimit||20)+20;renderEventOperations();return;}
   const validate=e.target.closest('[data-ops-validate-signal]');if(validate){validate.disabled=true;try{await validateOpsSignal(validate.dataset.opsValidateSignal);}catch(error){showToast(error.message);}finally{validate.disabled=false;}return;}
   const outcome=e.target.closest("[data-ops-outcome]");if(outcome){await classifyPastEvent(outcome.dataset.kind,outcome.dataset.opsOutcome);await loadEventOperations();return;}
+  const reconcile=e.target.closest('[data-ops-reconcile]');
+  if(reconcile){
+    const i=getOpsItems().find(i=>i.id===reconcile.dataset.opsReconcile);
+    if(!i||!opsPreviousSendToReconcile(i,state.proposals)){showToast('A versão mudou. Atualize a carteira antes de conferir o envio.');return;}
+    await safeOpenSavedProposal(i.id,'Conferir versão enviada','review');return;
+  }
   const work=e.target.closest("[data-ops-work]");if(work){const i=getOpsItems().find(i=>i.opportunityId===work.dataset.opsWork);if(!i)return;if(i.kind==="proposal"){await safeOpenSavedProposal(i.id,"Revisão diária");if(operationStatuses.has(i.status))nodes.operationalChecklist?.scrollIntoView({behavior:"smooth",block:"start"});}else await safeApplyQuoteRequest(i.id,"Revisão diária");return;}
   const link=e.target.closest("[data-ops-link], [data-ops-ignore]");
   if(link){const id=link.dataset.opsLink||link.dataset.opsIgnore,ignore=Boolean(link.dataset.opsIgnore);opsDialog(ignore?"Arquivar mensagem":"Identificar evento",ignore?'<p>A mensagem ficará arquivada sem alterar nenhum evento.</p><label class="event-ops-check"><input type="checkbox" required/> Conferi e desejo arquivar.</label>':`<label>Evento correto<select name="event" required><option value="">Escolha</option>${getOpsItems().map(i=>`<option value="${escapeHtml(i.opportunityId)}">${escapeHtml(i.name)} · ${escapeHtml(i.date||"sem data")}</option>`).join("")}</select></label><label class="event-ops-check"><input type="checkbox" required/> Conferi o vínculo desta mensagem.</label>`,ignore?"Arquivar":"Vincular",f=>eventOpsRpc("resolve_event_inbound",{target_event:id,target_opportunity:ignore?null:f.elements.event.value,ignore_message:ignore}));return;}
@@ -666,7 +699,7 @@ function opsHistoricalDiagnostic(row) {
  const detail=typeof row.detail==='string'?row.detail.trim():'';
  if(!detail)return 'Motivo específico não registrado';
  const http=/^ZeptoMail recusou o envio \(HTTP ([45]\d\d)\)\./.exec(detail);
- if(http)return 'Provedor recusou a tentativa (HTTP '+http[1]+').';
+ if(http)return 'Provedor recusou a tentativa (HTTP '+http[1]+').'+(http[1]==='429'?' Conferir limite ou cota do agente de envio; confirmar contatos manuais antes de decidir nova tentativa.':'');
  const safe={
   'Timeout. Conferir provedor antes de repetir.':'Tempo de resposta excedido; resultado incerto.',
   'Resposta do provedor sem confirmação válida. Conferir antes de repetir.':'Resposta do provedor sem confirmação válida.',
@@ -731,7 +764,9 @@ function buildReviewQueue(items,ops,proposals,views,planFor,now=new Date()){
   const tasks=hand?ops.handoffTasks.filter(t=>t.opportunity_id===id&&Number(t.source_version)===Number(hand.version)):[];
   const pending=tasks.filter(t=>t.status!=='done'||!t.acknowledged_at).length;
   const unassigned=tasks.filter(t=>t.status!=='done'&&!String(t.responsible_name||'').trim()).length;
+  const reconcile=!past&&!operation?opsPreviousSendToReconcile(i,proposals,now):null;
   const flags=[];
+  if(reconcile)flags.push('V'+reconcile.prior+' consta enviada; V'+reconcile.version+' sem envio registrado');
   if(!i.date)flags.push('Sem data');
   if(plan.overdue)flags.push('Ação vencida');
   if(!plan.due)flags.push('Sem prazo');
@@ -748,19 +783,19 @@ function buildReviewQueue(items,ops,proposals,views,planFor,now=new Date()){
   }
   const reply=!!i.clientResponse||ops.messages.some(m=>m.opportunity_id===id&&m.direction==='inbound'&&(!i.sentAt||Date.parse(m.occurred_at)>=Date.parse(i.sentAt)));
   const blocked=reply||i.pendingDraftId||i.isDraft||i.dashboardEvidencePending||i.expired||i.possibleDuplicate;
-  const action=past?'Conferir desfecho com a equipe, sem encerrar automaticamente':!i.date?'Validar data com a equipe':operation?'Conferir pagamento, reserva, capacidade e responsáveis':critical?'Conferir aceite, sinal, reserva e desfecho com a equipe antes de qualquer contato':blocked?'Revisar resposta, versão e histórico':expired?'Revisar validade antes de oferecer novo acesso':!sent?'Verificar atendimento inicial':viewed?'Revisar retorno do cliente':'Conferir recebimento pelo canal original';
+  const action=past?'Conferir desfecho com a equipe, sem encerrar automaticamente':!i.date?'Validar data com a equipe':operation?'Conferir pagamento, reserva, capacidade e responsáveis':critical?'Conferir aceite, sinal, reserva e desfecho com a equipe antes de qualquer contato':reply?'Revisar resposta, versão e histórico':reconcile?'Conferir qual versão foi enviada; registrar somente a versão confirmada':blocked?'Revisar resposta, versão e histórico':expired?'Revisar validade antes de oferecer novo acesso':!sent?'Verificar atendimento inicial':viewed?'Revisar retorno do cliente':'Conferir recebimento pelo canal original';
   const priority=past?4:today?0:critical||operation&&!reservation?1:!i.date?3:plan.overdue?2:3;
   const deadline=past||!i.date?'Na revisão da carteira':today?'Agora':critical||plan.overdue||operation&&!reservation?'Hoje, antes do evento':plan.due?'Até '+new Date(plan.due).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}):'Hoje';
-  const draft=!operation&&!critical&&!blocked&&sent&&!expired&&i.date>day&&plan.overdue&&['proposta_enviada','negociacao'].includes(i.status)?
+  const draft=!operation&&!critical&&!blocked&&!reconcile&&sent&&!expired&&i.date>day&&plan.overdue&&['proposta_enviada','negociacao'].includes(i.status)?
    (viewed?'Olá! Ficou alguma dúvida sobre a proposta do evento? Posso ajudar a ajustar o formato ou o cardápio.':'Olá! Você conseguiu receber a proposta do evento? Posso ajudar se precisar de alguma informação.'):'';
-  rows.push({i,plan,flags,evidence,draft,action,priority,deadline,past,critical,operation:operation||!!hand,expired,viewed,reserved:!!reservation});
+  rows.push({i,plan,flags,evidence,draft,action,priority,deadline,past,critical,operation:operation||!!hand,expired,viewed,reserved:!!reservation,reconcile:!!reconcile});
  }
  return rows.sort((a,b)=>a.priority-b.priority||String(a.i.date||'').localeCompare(String(b.i.date||'')));
 }
 function renderReviewQueue(items,mode){
  if(eventOps.loading||eventOps.error||!eventOps.loadedFor||eventOps.loadedFor!==state.session?.user?.id)return '<p role="status">Aguardando dados atualizados desta conta. Use Atualizar se necessário.</p>';
  const all=buildReviewQueue(items,eventOps,state.proposals,state.proposalViews,getTaskPlan);
- const filters={late:['Ações vencidas',x=>x.plan.overdue&&!x.past],operations:['Reservas e operação',x=>(x.operation||x.critical)&&!x.past],links:['Links vencidos',x=>x.expired&&!x.past],missing:['Sem data',x=>!x.i.date],history:['Datas passadas',x=>x.past],active:['Carteira atual',x=>!x.past]};
+ const filters={late:['Ações vencidas',x=>x.plan.overdue&&!x.past],reconcile:['Conciliar envio',x=>x.reconcile],operations:['Reservas e operação',x=>(x.operation||x.critical)&&!x.past],links:['Links vencidos',x=>x.expired&&!x.past],missing:['Sem data',x=>!x.i.date],history:['Datas passadas',x=>x.past],active:['Carteira atual',x=>!x.past]};
  const key=mode==='control'?'operations':eventOps.reviewFilter||'late';
  const rows=all.filter(filters[key][1]);
  const esc=v=>escapeHtml(String(v??''));
