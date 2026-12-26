@@ -80,3 +80,23 @@ test('unavailable approval policy preserves prior queue and exposes verification
  const f=fixture();f.c.opsExecutionState().rows=[{id:'historic'}];f.state.supabase.rpc=async()=>({error:{message:'offline'}});
  await f.c.loadOpsExecution({force:true});assert.equal(f.c.opsExecutionState().rows[0].id,'historic');assert.match(f.c.opsExecutionState().error,/política/);
 });
+
+test('prepared revision with earlier exact recorded send goes to reconciliation, not generic contact',()=>{
+ const f=fixture(),now=new Date('2026-12-26T18:00:00Z');
+ const p={id:'new',oportunidade_id:'o',versao:2,is_current:true,publication_status:'ready',status:'proposta_pronta',snapshot:{}};
+ const prior={id:'old',oportunidade_id:'o',versao:1,is_current:false,publication_status:'sent',sent_at:'2026-12-20T12:00Z'};
+ const item={id:'new',kind:'proposal',opportunityId:'o',status:'proposta_pronta',name:'Fixture',date:'2027-01-15',version:2,previousSentVersion:1,isCurrentVersion:true,publicationStatus:'ready',plan:{overdue:true}};
+ f.state.proposals=[p,prior];
+ const run=(i=item)=>f.c.getOpsExecutionEntries([i],now);
+ let rows=run();
+ assert.deepEqual(Array.from(rows,r=>r.kind),['reconcile']);assert.match(rows[0].reason,/V1 consta enviada; V2 sem envio registrado/);
+ assert.deepEqual(Array.from(run({...item,incoming:true}),r=>r.kind),['contact','reconcile']);
+ assert.deepEqual(Array.from(run({...item,date:'2026-12-27'}),r=>r.kind),['contact','reconcile']);
+ for(const invalid of [{...prior,oportunidade_id:'other'},{...prior,sent_at:null},{...prior,sent_at:'2027-01-01'},{...prior,versao:3}]){
+  f.state.proposals=[p,invalid];assert(!run().some(r=>r.kind==='reconcile'));
+ }
+ for(const invalid of [{...p,is_current:false},{...p,journey_booked_locked:true},{...p,snapshot:{pagamentoSinal:{valor:100}}}]){
+  f.state.proposals=[invalid,prior];assert(!run().some(r=>r.kind==='reconcile'));
+ }
+ f.state.proposals=[p,prior];assert(!run({...item,date:'2026-12-24'}).some(r=>r.kind==='reconcile'));
+});
