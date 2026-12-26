@@ -10411,6 +10411,7 @@ function getPipelinePrimaryAction(item) {
     };
   }
   if (status === "proposta_pronta") {
+    if (item.previousSentVersion) return {tone:"warning",eyebrow:"Versão anterior registrada",label:"Conferir envio da V"+item.version,note:"Uma versão anterior consta como enviada. Confirme qual versão foi enviada antes de qualquer novo contato."};
     return {
       tone: "warning",
       eyebrow: "Envio pendente",
@@ -12744,6 +12745,7 @@ function renderPipelineCard(item) {
   const salesState = getSalesFunnelStateForItem(item);
   const salesStage = salesFunnelStages.find(stage=>stage.id === salesState?.id);
   const needsOutcome = item.stage === "desfecho_pendente";
+  const reconcilePreviousSend = !needsOutcome && item.kind === "proposal" && item.publicationStatus === "ready" && item.isCurrentVersion && item.previousSentVersion && salesStage?.id === "preparation";
   const dateLabel = item.date ? formatDateFromIso(item.date) : "Data a definir";
   const timeLabel = item.time ? String(item.time).slice(0, 5) : "Horário a definir";
   const valueLabel = item.total ? formatMoney(item.total) : "Sem proposta";
@@ -12827,7 +12829,7 @@ function renderPipelineCard(item) {
   const topAction = remainingButton || remainingProofLink || (status === "confirmado" ? "" : signalProofLink);
   const openButton =
     item.kind === "proposal"
-      ? `<button class="primary pipeline-open-button" type="button" data-proposal-id="${escapeHtml(item.id)}" ${salesState?.flags.includes("pronta_para_envio") ? 'data-open-send="true"' : ""} title="Abrir proposta">${escapeHtml(salesState?.flags.includes("pronta_para_envio") ? "Abrir envio" : getPipelineOpenButtonLabel(item, primaryAction))}</button>`
+      ? `<button class="primary pipeline-open-button" type="button" data-proposal-id="${escapeHtml(item.id)}" ${!reconcilePreviousSend && salesState?.flags.includes("pronta_para_envio") ? 'data-open-send="true"' : ""} title="Abrir proposta">${escapeHtml(reconcilePreviousSend ? "Conferir V"+item.version : salesState?.flags.includes("pronta_para_envio") ? "Abrir envio" : getPipelineOpenButtonLabel(item, primaryAction))}</button>`
       : `<button class="primary pipeline-open-button" type="button" data-use-request="${escapeHtml(item.id)}" title="Abrir lead">${escapeHtml(getPipelineOpenButtonLabel(item, primaryAction))}</button>`;
   const cancelButton =
     item.status === "cancelado"
@@ -12854,6 +12856,7 @@ function renderPipelineCard(item) {
       ${outcomeButton}
       ${item.opportunityId ? `<button class="secondary" type="button" data-open-conversation="${escapeHtml(item.opportunityId)}">Conversa</button>` : ""}
       ${item.pendingDraftId ? `<button class="secondary" type="button" data-proposal-id="${escapeHtml(item.pendingDraftId)}">Continuar V${escapeHtml(item.pendingDraftVersion || "")}</button>` : ""}
+      ${reconcilePreviousSend && canRegisterManualProposalSend(state.proposals.find(p=>p.id===item.id)) ? `<button class="secondary" type="button" data-register-commercial-send="${escapeHtml(item.id)}">Registrar envio V${escapeHtml(item.version)}</button>` : ""}
       ${openButton}
     </span>
   `;
@@ -12895,6 +12898,7 @@ function renderPipelineCard(item) {
         </div>
       </div>
       ${riskAlertsLine}
+      ${reconcilePreviousSend ? `<div class="pipeline-card-alerts"><small class="pipeline-alert pipeline-alert-warning">V${escapeHtml(item.previousSentVersion)} consta como enviada. V${escapeHtml(item.version)} ainda sem envio registrado. Confira antes de contatar.</small></div>` : ""}
       ${primaryActionLine}
       <div data-proposal-send-feedback="${escapeHtml(item.id)}">${renderProposalSendFeedback(state.proposals.find(row => row.id === item.id))}</div>
       ${planLine}
@@ -12917,7 +12921,7 @@ function renderPipelineCard(item) {
           ${salesState && !item.isDraft && item.kind==="proposal" && ["waiting","negotiating","preparation"].includes(salesState.id) && !item.hasSignalProof && !operationStatuses.has(item.status) ?
             `<details><summary>Mais</summary><button type="button" data-review-deposit="${escapeHtml(item.id)}">Conferir sinal antes do aceite</button></details>` : ""}
           ${item.opportunityId && !needsOutcome && ["proposta_enviada","negociacao","proposta_pronta"].includes(item.status) ? `<button class="secondary" type="button" data-record-commercial-contact="${escapeHtml(item.id)}" data-contact-kind="${escapeHtml(item.kind)}">Registrar contato</button>` : ""}
-          ${item.kind==="proposal" && salesStage?.id==="preparation" && canRegisterManualProposalSend(state.proposals.find(p=>p.id===item.id)) ? `<button class="secondary" type="button" data-register-commercial-send="${escapeHtml(item.id)}">Registrar envio manual</button>` : ""}
+          ${!reconcilePreviousSend && item.kind==="proposal" && salesStage?.id==="preparation" && canRegisterManualProposalSend(state.proposals.find(p=>p.id===item.id)) ? `<button class="secondary" type="button" data-register-commercial-send="${escapeHtml(item.id)}">Registrar envio manual</button>` : ""}
           ${managementActions}
         </div>
       </details>
