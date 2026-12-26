@@ -115,6 +115,31 @@ begin
  assert event_private.channel_diagnostics_snapshot()#>>'{runtime,mailbox,state}'='blocked','Mismatched mailbox identity is not healthy despite old success';
  update event_private.channel_credentials set expected_account=canonical_mailbox where provider='mailbox';
  assert event_private.channel_diagnostics_snapshot()#>>'{runtime,mailbox,state}'='observed','Matching mailbox and fresh success are visible without a provider call';
+ -- The mailbox aggregate is isolated to the currently enabled, normal capture.
+ assert event_private.channel_diagnostics_snapshot()#>'{runtime,mailbox,metadata_review}'='null'::jsonb;
+ update event_private.mailbox_sync_state set capture_mode='continuous',activated_at_ms=floor(extract(epoch from now()-interval '10 days')*1000)::bigint,
+  watermark_ms=floor(extract(epoch from now())*1000)::bigint where singleton;
+ update event_private.mailbox_continuous_control set enabled=true,owner_id=actor,account_id='100',test_only=false,
+  started_at=now()-interval '10 days',expires_at=null,target_send_ids='{}' where singleton;
+ insert into event_private.mailbox_bound_receipts(account_id,provider_id,state,reason,recorded_at,body_sha256) values
+  ('100','fixture-metadata-current','review_required','no_thread',now()-interval '1 day',null),
+  ('100','fixture-metadata-old','review_required','unmatched_thread',now()-interval '9 days',null),
+  ('100','fixture-metadata-before','review_required','no_thread',now()-interval '11 days',null),
+  ('101','fixture-other-account','review_required','no_thread',now()-interval '1 day',null),
+  ('100','fixture-ignored','ignored','no_thread',now()-interval '1 day',null),
+  ('100','fixture-with-content','review_required','no_thread',now()-interval '1 day',repeat('f',64)),
+  ('100','fixture-other-reason','review_required','other',now()-interval '1 day',null);
+ health:=event_private.channel_diagnostics_snapshot();
+ assert health#>>'{runtime,mailbox,state}'='observed','Metadata does not downgrade transport evidence';
+ assert (health#>>'{runtime,mailbox,metadata_review,total}')::int=2 and (health#>>'{runtime,mailbox,metadata_review,recent}')::int=1,
+  'Counts only metadata without a safe thread for this capture and account';
+ assert position('fixture-metadata' in health::text)=0 and position(repeat('f',64) in health::text)=0,'Neither IDs nor content are exposed';
+ assert not has_table_privilege('authenticated','event_private.mailbox_bound_receipts','select');
+ assert not has_function_privilege('authenticated','event_private.channel_diagnostics_snapshot()','execute');
+ update event_private.mailbox_continuous_control set enabled=false where singleton;
+ assert event_private.channel_diagnostics_snapshot()#>'{runtime,mailbox,metadata_review}'='null'::jsonb,'Disabled capture cannot be presented as an empty count';
+ update event_private.mailbox_continuous_control set enabled=true,account_id='101' where singleton;
+ assert event_private.channel_diagnostics_snapshot()#>'{runtime,mailbox,metadata_review}'='null'::jsonb,'Mismatched capture account is not shown';
  assert not has_table_privilege('anon','event_private.bot_bridge_quarantine','select');
  assert not has_table_privilege('authenticated','event_private.bot_bridge_quarantine','select');
  assert not has_table_privilege('service_role','event_private.bot_bridge_quarantine','select');
