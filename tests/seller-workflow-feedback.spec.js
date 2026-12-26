@@ -143,3 +143,25 @@ test('manual follow-up is stored in the opportunity conversation and separates a
  });
  expect(result.messages).toBe(1);expect(result.contact).toBeTruthy();expect(result.plan).toBe('Aguardar retorno do cliente');expect(result.waiting).toBe(true);
 });
+
+test('prepared revision after a prior sent proposal makes reconciliation visible without opening send',async({page})=>{
+ await fixture(page);
+ const result=await page.evaluate(()=>{
+   const current=getActiveProposal();
+   const sentAt=new Date(Date.now()-30*864e5).toISOString();
+   const old={...structuredClone(current),id:'qa-previous-sent-for-reconciliation',versao:1,revision:2,is_current:false,publication_status:'sent',status:'proposta_enviada',sent_at:sentAt};
+   Object.assign(current,{versao:2,revision:1,is_current:true,publication_status:'ready',status:'proposta_pronta',sent_at:null,cliente_resposta:null,journey_booked_locked:false});
+   current.snapshot.pagamentoSinal=null;current.snapshot.pagamentoRestante=null;delete current.snapshot.amendmentOf;delete current.snapshot.clienteResposta;
+   state.proposals=[current,old,...state.proposals.filter(p=>p.id!==current.id&&p.oportunidade_id!==current.oportunidade_id)];
+   const item=getPipelineItems().find(i=>i.id===current.id);
+   const container=document.createElement('div');container.innerHTML=renderPipelineCard(item);
+   const card=container.querySelector('.pipeline-card');
+   const open=card.querySelector('.pipeline-open-button');const record=card.querySelector('[data-register-commercial-send]');
+   return {label:card.textContent,open:open.textContent,autoOpen:open.hasAttribute('data-open-send'),record:record?.textContent,recordId:record?.dataset.registerCommercialSend,
+    id:current.id,stage:getSalesFunnelStateForItem(item).id,previous:item.previousSentVersion,publication:current.publication_status,sent:current.sent_at,outbox:eventOps.outbox.filter(x=>x.proposal_id===current.id).length};
+ });
+ expect(result.label).toContain('V1 consta como enviada. V2 ainda sem envio registrado.');
+ expect(result.open).toBe('Conferir V2');expect(result.autoOpen).toBe(false);
+ expect(result.record).toBe('Registrar envio V2');expect(result.recordId).toBe(result.id);
+ expect(result.previous).toBe(1);expect(result.stage).toBe('preparation');expect(result.publication).toBe('ready');expect(result.sent).toBeNull();expect(result.outbox).toBe(0);
+});
