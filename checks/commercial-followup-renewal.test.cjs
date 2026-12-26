@@ -67,3 +67,21 @@ test('failed, paused, accepted and duplicate outcomes remain different and never
  assert.equal(c.proposalSendOutcome({ok:false,deliveryStatus:'paused'},new Error()).status,'paused');
  assert.match(c.proposalSendOutcome({ok:true,duplicate:true,deliveryStatus:'accepted'},null).message,/Nenhuma nova mensagem/);
 });
+test('ready revision exposes only an older sent version from its own opportunity',()=>{
+ const source=fs.readFileSync(__dirname+'/../commercial-rules.js','utf8');
+ const previous={...prior,id:'old',versao:1,is_current:false},current={...prior,id:'new',versao:2,is_current:true,publication_status:'ready',status:'proposta_pronta',sent_at:null};
+ const other={...previous,id:'other',oportunidade_id:'other',versao:1};
+ const context=vm.createContext({state:{proposals:[current,other,previous]},normalizeProposalStatus:x=>x,Date});
+ vm.runInContext(slice(source,'function getWorkingProposals()','let commercialOpportunityIndex'),context);
+ let selected=context.getWorkingProposals().find(p=>p.id==='new');
+ assert.equal(selected.previousSentVersion,1);
+ assert.equal(selected.publication_status,'ready');assert.equal(selected.sent_at,null);
+ assert.equal(current.previousSentVersion,undefined);
+ for(const bad of [{...previous,sent_at:null},{...previous,publication_status:'draft',oportunidade_id:'other'},{...previous,versao:3},{...previous,oportunidade_id:'other'}]){
+   context.state.proposals=[current,bad];
+   selected=context.getWorkingProposals().find(p=>p.id==='new');
+   assert.equal(selected?.previousSentVersion,undefined);
+ }
+ context.state.proposals=[{...current,publication_status:'sent',sent_at:prior.sent_at},previous];
+ assert.equal(context.getWorkingProposals()[0].previousSentVersion,undefined);
+});
