@@ -30,9 +30,9 @@ test('Urgent same-day commercial case supersedes ordinary follow-up even if its 
  assert.equal(rows[0].layer,1);assert.equal(rows[0].title,'Apurar evento iniciado');assert(rows[0].reasonCodes.includes('after_start'));
 });
 test('Execution queue lists an open same-day or next-day case even when its commercial action is not overdue',()=>{
- const state={proposals:[]};const eventOps={handoffs:[],handoffTasks:[]};
+ const state={proposals:[]};const eventOps={handoffs:[],handoffTasks:[],reservations:[]};
  const c=vm.createContext({state,eventOps,opsExecutionState:()=>({rows:[]}),operationStatuses:new Set(['confirmado']),getTaskPlan:()=>({due:'2026-12-19T12:00Z',owner:'Eventos',overdue:false}),getOpsIncoming:()=>null,hasValidatedSignal:()=>false});
- vm.runInContext(slice(ops,'function getOpsExecutionEntries(','function renderOpsExecution('),c);
+ vm.runInContext(slice(ops,'function opsPreviousSendToReconcile(','function renderOpsExecution('),c);
  const entries=c.getOpsExecutionEntries([fixture('today'),fixture('tomorrow',{date:'2026-12-19'}),fixture('later',{date:'2026-12-20'}),fixture('past',{date:'2026-12-17'})],now);
  assert.equal(entries.length,2);assert.equal(entries[0].item.id,'today');assert.equal(entries[1].item.id,'tomorrow');assert.match(entries[0].reason,/conferir aceite, sinal, reserva/);
 });
