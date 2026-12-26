@@ -157,11 +157,17 @@ test('prepared revision after a prior sent proposal makes reconciliation visible
    const container=document.createElement('div');container.innerHTML=renderPipelineCard(item);
    const card=container.querySelector('.pipeline-card');
    const open=card.querySelector('.pipeline-open-button');const record=card.querySelector('[data-register-commercial-send]');
+   const execution=document.createElement('div');
+   eventOps.executionFilter='reconcile';
+   execution.innerHTML=renderOpsExecution([{...item,date:'2099-01-01'}]);
+   const reconcile=execution.querySelector('[data-ops-reconcile]');
+
    return {label:card.textContent,open:open.textContent,autoOpen:open.hasAttribute('data-open-send'),record:record?.textContent,recordId:record?.dataset.registerCommercialSend,
-    id:current.id,stage:getSalesFunnelStateForItem(item).id,previous:item.previousSentVersion,publication:current.publication_status,sent:current.sent_at,outbox:eventOps.outbox.filter(x=>x.proposal_id===current.id).length};
+    id:current.id,stage:getSalesFunnelStateForItem(item).id,previous:item.previousSentVersion,publication:current.publication_status,sent:current.sent_at,outbox:eventOps.outbox.filter(x=>x.proposal_id===current.id).length,queueText:execution.textContent,queueId:reconcile?.dataset.opsReconcile};
  });
  expect(result.label).toContain('V1 consta como enviada. V2 ainda sem envio registrado.');
  expect(result.open).toBe('Conferir V2');expect(result.autoOpen).toBe(false);
  expect(result.record).toBe('Registrar envio V2');expect(result.recordId).toBe(result.id);
+ expect(result.queueText).toContain('V1 consta enviada; V2 sem envio registrado.');expect(result.queueId).toBe(result.id);
  expect(result.previous).toBe(1);expect(result.stage).toBe('preparation');expect(result.publication).toBe('ready');expect(result.sent).toBeNull();expect(result.outbox).toBe(0);
 });

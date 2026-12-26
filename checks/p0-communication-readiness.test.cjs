@@ -36,3 +36,11 @@ test('future generated evidence is rejected before it can be presented as curren
  const d={proposal_id:'p',revision:2,is_current:true,generated_at:new Date(Date.now()+86400000).toISOString(),steps:keys.map(key=>({key,state:'confirmed'}))};
  assert.equal(c.validJourneyEvidence(d,'p',2),false);
 });
+
+test('429 guidance remains sanitized and requires checking existing contacts, not resending',()=>{
+ const c=fixture(),detail='ZeptoMail recusou o envio (HTTP 429). private text should not appear';
+ const result=c.opsHistoricalDiagnostic({...row,detail});
+ assert.match(result,/HTTP 429.*limite ou cota.*contatos manuais/);
+ assert.doesNotMatch(result,/private text/);
+ assert.doesNotMatch(c.opsHistoricalDiagnostic({...row,detail:'HTTP 429 private content'}),/private content|limite/);
+});
