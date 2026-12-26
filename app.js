@@ -8661,6 +8661,15 @@ function createQaSourceSnapshot({
   };
 }
 
+// Synthetic fixtures use rolling event dates. Keep their fictional tariff valid
+// for the fixture year without changing any terms loaded by real quotations.
+function qaTermsForEventDate(date, terms = loadGeneralTerms()) {
+  const year = String(date || "").match(/^(\d{4})-\d{2}-\d{2}$/)?.[1];
+  if (!year) return terms;
+  return terms.replace(/(VALIDADE[^\r\n]*?31\/12\/)(\d{4})/i,
+    (match, prefix, priorYear) => year > priorYear ? `${prefix}${year}` : match);
+}
+
 function createQaProposalSnapshot({
   reference,
   clientName,
@@ -8760,7 +8769,7 @@ function createQaProposalSnapshot({
     qualificacao: sourceSnapshot.qualificacao,
     sourceRequestSnapshot: sourceSnapshot,
     privatizationRules: state.privatizationRules,
-    generalTerms: loadGeneralTerms(),
+    generalTerms: qaTermsForEventDate(date),
     paymentTerms,
     operationalChecklist: {},
     commercialHistory: [
