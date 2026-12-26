@@ -3,6 +3,19 @@ const priority=require('../commercial-rules.js');
 const app=fs.readFileSync(__dirname+'/../app.js','utf8'),ops=fs.readFileSync(__dirname+'/../event-operations.js','utf8');
 const slice=(s,a,b)=>s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)));
 const now=Date.parse('2026-12-23T18:00:00Z');
+test('rolling synthetic proposal fixtures remain valid when their event dates cross a year boundary',()=>{
+ const c=vm.createContext({});
+ vm.runInContext(slice(app,'function qaTermsForEventDate(','function createQaProposalSnapshot('),c);
+ vm.runInContext(slice(app,'function tariffValidUntil(','function tariffApplicationIdentity('),c);
+ const realTerms='Condições de 2026\nVALIDADE: eventos até o dia 31/12/2026.\nOutras condições: 31/12/2026.';
+ assert.equal(c.qaTermsForEventDate('2026-12-31',realTerms),realTerms);
+ const syntheticTerms=c.qaTermsForEventDate('2027-01-02',realTerms);
+ assert.equal(c.tariffValidUntil(syntheticTerms),'2027-12-31');
+ assert.equal(syntheticTerms,realTerms.replace('VALIDADE: eventos até o dia 31/12/2026.','VALIDADE: eventos até o dia 31/12/2027.'));
+ assert.equal(c.tariffValidUntil(realTerms),'2026-12-31');
+ assert.equal(c.qaTermsForEventDate('',realTerms),realTerms);
+ assert.equal(c.qaTermsForEventDate('2027-01-02','Sem validade de data.'),'Sem validade de data.');
+});
 const prior={id:'p',oportunidade_id:'o',is_current:true,publication_status:'sent',status:'proposta_enviada',sent_at:'2026-11-30T23:23:00Z',created_at:'2026-11-30T23:20:00Z',public_token_expires_at:'2027-03-23T22:24:00Z',data_evento:'2027-01-30',snapshot:{event:{validity:'14 dias'}}};
 test('expired commercial validity creates a fresh version even with identical duration; plain internal save does not',()=>{
  assert.equal(priority.renewal(prior, now).commercial,true);assert.equal(priority.renewal(prior,now).link,false);
@@ -66,4 +79,22 @@ test('failed, paused, accepted and duplicate outcomes remain different and never
  assert.equal(c.proposalSendOutcome({ok:false,deliveryStatus:'failed'},new Error()).status,'failed');
  assert.equal(c.proposalSendOutcome({ok:false,deliveryStatus:'paused'},new Error()).status,'paused');
  assert.match(c.proposalSendOutcome({ok:true,duplicate:true,deliveryStatus:'accepted'},null).message,/Nenhuma nova mensagem/);
+});
+test('ready revision exposes only an older sent version from its own opportunity',()=>{
+ const source=fs.readFileSync(__dirname+'/../commercial-rules.js','utf8');
+ const previous={...prior,id:'old',versao:1,is_current:false},current={...prior,id:'new',versao:2,is_current:true,publication_status:'ready',status:'proposta_pronta',sent_at:null};
+ const other={...previous,id:'other',oportunidade_id:'other',versao:1};
+ const context=vm.createContext({state:{proposals:[current,other,previous]},normalizeProposalStatus:x=>x,Date});
+ vm.runInContext(slice(source,'function getWorkingProposals()','let commercialOpportunityIndex'),context);
+ let selected=context.getWorkingProposals().find(p=>p.id==='new');
+ assert.equal(selected.previousSentVersion,1);
+ assert.equal(selected.publication_status,'ready');assert.equal(selected.sent_at,null);
+ assert.equal(current.previousSentVersion,undefined);
+ for(const bad of [{...previous,sent_at:null},{...previous,publication_status:'draft',oportunidade_id:'other'},{...previous,versao:3},{...previous,oportunidade_id:'other'}]){
+   context.state.proposals=[current,bad];
+   selected=context.getWorkingProposals().find(p=>p.id==='new');
+   assert.equal(selected?.previousSentVersion,undefined);
+ }
+ context.state.proposals=[{...current,publication_status:'sent',sent_at:prior.sent_at},previous];
+ assert.equal(context.getWorkingProposals()[0].previousSentVersion,undefined);
 });
