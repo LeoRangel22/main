@@ -143,7 +143,22 @@ function getWorkingProposals() {
     const draft = versions.filter((row) => row.publication_status === "draft").sort(byRecentUpdate)[0];
     const published = versions.filter((row) => row.publication_status !== "draft")
       .sort((a, b) => Number(b.is_current === true) - Number(a.is_current === true) || byRecentUpdate(a, b))[0];
-    if (!draft) return published;
+    if (!draft) {
+      // A prepared revision is not a first contact if a preceding version was
+      // recorded as sent. Preserve the current stage and expose the historical
+      // context without claiming any delivery or changing the current revision.
+      const currentVersion = Number(published?.versao);
+      if (published?.publication_status === "ready" && published.is_current === true &&
+          published.oportunidade_id && Number.isSafeInteger(currentVersion) && currentVersion > 1) {
+        const previous = versions.filter(row =>
+          row.id !== published.id && row.oportunidade_id === published.oportunidade_id &&
+          row.publication_status === "sent" && Number.isFinite(Date.parse(row.sent_at)) &&
+          Number.isSafeInteger(Number(row.versao)) && Number(row.versao) > 0 && Number(row.versao) < currentVersion
+        ).sort((a,b)=>Number(b.versao)-Number(a.versao))[0];
+        if (previous) return {...published, previousSentVersion: Number(previous.versao)};
+      }
+      return published;
+    }
     // A working amendment is not the booked agreement. Keep it reachable without
     // moving the confirmed event, agenda, financial totals or operational queue.
     const booked = published && (published.journey_booked_locked ||
@@ -281,6 +296,7 @@ function getPipelineItems() {
       isCurrentVersion: proposal.is_current !== false,
       pendingDraftId: proposal.pendingDraftId || "",
       pendingDraftVersion: proposal.pendingDraftVersion || null,
+      previousSentVersion: proposal.previousSentVersion || null,
       finalClient: getFinalClientFromSnapshot(snapshot),
       groupName: getGroupNameFromSnapshot(snapshot),
       clientType: snapshot.qualificacao?.tipoCliente || "Cliente direto",
