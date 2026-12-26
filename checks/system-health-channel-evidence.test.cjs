@@ -5,7 +5,7 @@ const vm=require('node:vm');
 const root=__dirname+'/..';
 const app=fs.readFileSync(root+'/app.js','utf8');
 const readiness=fs.readFileSync(root+'/event-readiness.js','utf8');
-const runtime=()=>({observed_at:new Date().toISOString(),mailbox:{state:'observed',enabled:true,last_success_at:new Date().toISOString()},bridge:{state:'disabled',enabled:false,last_success_at:null,quarantined_total:0,quarantined_recent:0}});
+const runtime=()=>({observed_at:new Date().toISOString(),mailbox:{state:'observed',enabled:true,last_success_at:new Date().toISOString(),metadata_review:{since:new Date(Date.now()-86400000).toISOString(),total:0,recent:0}},bridge:{state:'disabled',enabled:false,last_success_at:null,quarantined_total:0,quarantined_recent:0}});
 const delivery=()=>[{provider:'zepto',enabled:true,account_configured:true,delivery_sync_ready:true}];
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture(options={}){
@@ -120,4 +120,21 @@ test('anonymous health performs no provider or channel RPC calls',async()=>{
  const f=fixture();f.state.session=null;await f.c.runSystemHealthCheck();
  assert.equal(f.calls.some(c=>['invoke','rpc','select'].includes(c[0])),false);
  assert.ok(f.state.systemHealthChecks.some(c=>c.title==='Login necessário'));
+});
+
+test('metadata totals are distinct from successful transport and never imply messages from clients',()=>{
+ const r=runtime(),f=fixture();
+ r.mailbox.metadata_review={since:new Date(Date.now()-20*86400000).toISOString(),total:10,recent:3};
+ const rows=f.c.systemHealthChannelChecks(delivery(),{runtime:r});
+ assert.equal(rows.find(c=>c.label==='Respostas por e-mail').status,'ok');
+ const review=rows.find(c=>c.label==='Evidências sem vínculo por e-mail');
+ assert.equal(review.status,'warning');assert.match(review.detail,/3 registro.*10 desde/);assert.match(review.detail,/não respostas de clientes confirmadas/);
+ assert.match(f.c.renderIntegrationRuntime(r),/data-mailbox-review-summary.*3 registro/);
+ for(const bad of [null,{...r.mailbox.metadata_review,recent:11},{...r.mailbox.metadata_review,total:'10'},{...r.mailbox.metadata_review,since:'2099-01-01'}]){
+  let x={...r,mailbox:{...r.mailbox,metadata_review:bad}};
+  assert.equal(f.c.mailboxMetadataReview(x),null);assert.match(f.c.renderIntegrationRuntime(x),/não significa zero/);
+ }
+ assert.match(f.c.renderIntegrationRuntime(r,true),/não significa zero/);
+ r.mailbox.metadata_review={...r.mailbox.metadata_review,total:0,recent:0};
+ assert.match(f.c.renderIntegrationRuntime(r),/0 registro.*0 desde/);
 });
