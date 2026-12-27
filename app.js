@@ -14111,6 +14111,7 @@ async function movePipelineItem(kind, id, nextStatus) {
 }
 
 async function initSupabase() {
+  if (window.EVENT_PASSWORD_RECOVERY_REDIRECT || new URLSearchParams(location.hash.slice(1)).get("type") === "recovery") return;
   if (!fields.supabaseUrl || !fields.supabaseAnonKey) {
     updateAuthUI();
     return;
@@ -14430,6 +14431,7 @@ function extractSessionFromMagicLink(rawUrl) {
   const tokenSource =
     hashIndex >= 0 ? value.slice(hashIndex + 1) : queryIndex >= 0 ? value.slice(queryIndex + 1) : value;
   const params = new URLSearchParams(tokenSource);
+  if (params.get("type") === "recovery") return null;
   const accessToken = params.get("access_token");
   const refreshToken = params.get("refresh_token");
 
@@ -14443,6 +14445,11 @@ async function recoverMagicLinkSession() {
     return;
   }
 
+  const pastedRecoveryHash = fields.magicLinkUrl.value.trim().split("#")[1] || "";
+  if (new URLSearchParams(pastedRecoveryHash).get("type") === "recovery") {
+    showToast("Este é um link de recuperação de senha. Abra o link recebido diretamente no navegador.");
+    return;
+  }
   const tokens = extractSessionFromMagicLink(fields.magicLinkUrl.value);
   if (!tokens) {
     showToast("Cole a URL completa do magic link, incluindo access_token e refresh_token.");

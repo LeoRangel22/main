@@ -1,6 +1,13 @@
 <!doctype html>
 <html lang="pt-BR">
   <head>
+  <script>
+    // Recovery tokens must never initialize the ordinary dashboard session.
+    if (new URLSearchParams(location.hash.slice(1)).get("type") === "recovery") {
+      window.EVENT_PASSWORD_RECOVERY_REDIRECT = true;
+      location.replace(new URL("./recuperar-senha.html", location.href).href + location.hash);
+    }
+  </script>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Valores e Produtos | Embaixada Carioca</title>
@@ -46,6 +53,7 @@
                 </label>
                 <button class="primary" id="passwordLoginBtn" type="button">Entrar com senha</button>
                 <button class="secondary" id="loginBtn" type="button">Enviar link</button>
+              <a class="secondary" href="./recuperar-senha.html">Esqueci minha senha</a>
                 <button class="secondary is-hidden" id="logoutBtn" type="button">Sair</button>
               </div>
               <div class="team-status" id="authStatus">Aguardando login.</div>
@@ -338,6 +346,6 @@
 <script defer src="./commercial-dashboard.js?v=20261007-commercial-v1&amp;h=8e2acaaea52ec699"></script>
 <script defer src="./remote-approval-ui.js?v=20261018-synergy&amp;h=716c3d2da0414ea1"></script>
   <script defer src="./event-deal.js?v=1&amp;h=d70a14c6338f2d35"></script>
-  <script defer src="./app.js?v=20261018-synergy&amp;h=f9220f7b6749c096"></script>
+  <script defer src="./app.js?v=20261018-synergy&amp;h=2e0829659caac294"></script>
   </body>
 </html>
