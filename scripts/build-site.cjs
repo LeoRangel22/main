@@ -7,6 +7,7 @@ const root=path.resolve(__dirname,'..');
 const dest=path.join(root,'dist');
 // Explicit public surface: tooling, SQL, tests and credentials cannot be copied.
 const publicFiles=[
+  'recuperar-senha.html','recuperar-senha.css','recuperar-senha.js',
   'historical-crm.js','historical-crm.css','historical-classification.js',
   'captura-respostas.html','captura-respostas.js',
   'piloto-respostas.html','piloto-respostas.js',

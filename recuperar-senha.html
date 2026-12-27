@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Recuperar senha | Embaixada Carioca</title>
+  <link rel="stylesheet" href="./recuperar-senha.css?v=1">
+  <script defer src="./vendor/supabase.js"></script>
+  <script defer src="./approval-config.js?v=1"></script>
+  <script defer src="./recuperar-senha.js?v=1"></script>
+</head>
+<body>
+  <main class="recovery-card">
+    <img src="./assets/logo-embaixada.svg" alt="Embaixada Carioca" width="156" height="76">
+    <p class="eyebrow">Sistema de Eventos · Acesso da equipe</p>
+    <h1 id="heading">Recuperar senha</h1>
+    <p id="message" role="status" aria-live="polite">Informe o e-mail usado para entrar no sistema.</p>
+    <form id="requestForm">
+      <label for="email">E-mail da equipe</label>
+      <input id="email" type="email" autocomplete="username" required>
+      <button id="requestButton" type="submit">Enviar link de recuperação</button>
+    </form>
+    <form id="passwordForm" hidden>
+      <p id="account"></p>
+      <label for="password">Nova senha</label>
+      <input id="password" type="password" autocomplete="new-password" minlength="12" required aria-describedby="passwordHelp">
+      <small id="passwordHelp">Use pelo menos 12 caracteres.</small>
+      <label for="confirmPassword">Confirme a nova senha</label>
+      <input id="confirmPassword" type="password" autocomplete="new-password" minlength="12" required>
+      <button id="saveButton" type="submit">Salvar nova senha</button>
+    </form>
+    <a id="backLink" href="./index.html">Voltar para entrar</a>
+  </main>
+</body>
+</html>
