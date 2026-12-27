@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  if (window.EVENT_PASSWORD_RECOVERY_REDIRECT || new URLSearchParams(location.hash.slice(1)).get('type') === 'recovery') return;
   const client = window.supabase.createClient(window.APPROVAL_CONFIG.url,window.APPROVAL_CONFIG.key);
   const $=id=>document.getElementById(id);
   const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
