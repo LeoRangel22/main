@@ -11764,7 +11764,7 @@ function renderLoadedEditorBar() {
     <div class="loaded-editor-main">
       <span>${escapeHtml(context.sourceLabel || "Carregado do funil")}</span>
       <strong title="${escapeHtml([context.name, dateLabel, context.type].join(" · "))}">Você está editando: ${escapeHtml(context.name)} · ${escapeHtml(dateLabel)} · ${escapeHtml(context.type)}</strong>
-      ${activeProposal?.snapshot?.amendmentOf ? `<p role="status">Aditivo em rascunho — o acordo confirmado não foi alterado. Não liberado para envio ou execução.</p>` : ""}
+      ${activeProposal?.snapshot?.amendmentOf ? `<p role="status">Aditivo em rascunho — o acordo confirmado não foi alterado. Não liberado para envio ou execução. <a href="./aditivos.html">Abrir Aditivos</a></p>` : ""}
       <small class="loaded-editor-trail">Funil &gt; ${escapeHtml(stageLabel)} &gt; ${escapeHtml(context.name)}${versionLabel ? ` · ${escapeHtml(versionLabel)}` : ""}${dirty ? " · alterações não salvas" : ""}</small>
       <small class="loaded-editor-quote-meta" data-editor-summary>${escapeHtml(versionLabel || "Nova proposta")} · ${getGuestCount()} pax · <b data-editor-total>${formatMoney(getQuoteTotals().total)}</b></small>
       ${state.proposalSaveFeedback?.context === JSON.stringify([state.activeProposalId,state.activeQuoteRequestId,state.manualSourceKey]) ? `<p class="proposal-save-feedback" role="alert">${escapeHtml(state.proposalSaveFeedback.message)}</p>` : ""}
@@ -14590,7 +14590,8 @@ async function saveCurrentProposal(status, signalInfo = null, options = {}) {
     return null;
   }
   // Internal saves on existing agreements do not apply new commercial terms.
-  if (!options.asDraft && (!isContractedProposal(activeProposal) || options.forSharing) && !ensureTariffApplicationConfirmed()) return null;
+  const savingAmendmentDraft = Boolean(options.markReady && activeProposal?.snapshot?.amendmentOf);
+  if (!options.asDraft && !savingAmendmentDraft && (!isContractedProposal(activeProposal) || options.forSharing) && !ensureTariffApplicationConfirmed()) return null;
   // Freeze nested prices, options and selected items before the first write.
   const snapshot = structuredClone(getProposalSnapshot());
   const savedEditorSignature = JSON.parse(getCurrentEditorSignature());
@@ -14599,25 +14600,23 @@ async function saveCurrentProposal(status, signalInfo = null, options = {}) {
   const amendmentSource = activeProposal?.snapshot?.amendmentOf ||
     (isContractedProposal(activeProposal) && (getProposalChangeList(activeProposal.snapshot || {}, snapshot).length || state.forceNewVersionDraft)
       ? {id: activeProposal.id, revision: activeProposal.revision, version: activeProposal.versao, total: activeProposal.total} : null);
-  if (amendmentSource && (options.forSharing || options.markReady)) {
-    state.lastProposalSaveError = "Aditivo em revisão: o acordo fechado e a reserva permanecem intactos. Salve o rascunho; a aplicação do aditivo exige homologação específica e não pode substituir o evento confirmado.";
+  if (amendmentSource && options.forSharing) {
+    state.lastProposalSaveError = "Aditivo não é enviado por aqui: salve o rascunho e abra Aditivos. O cliente recebe o link próprio depois da aprovação do gestor; o acordo confirmado continua valendo.";
     showToast(state.lastProposalSaveError);
     return null;
   }
-  if (amendmentSource) snapshot.amendmentOf = structuredClone(amendmentSource);
+  // Saving an amendment is never refused: keep the draft and point to its own review.
+  const amendmentNeedsReview = Boolean(amendmentSource && options.markReady);
+  if (amendmentNeedsReview) options = { ...options, markReady: false, asDraft: true };
+  if (amendmentSource) {
+    // A booked agreement cannot change commercially, only internally (e.g. payment validation).
+    // Each save binds the draft to the current revision of that same agreement.
+    const currentAgreement = state.proposals.find((item) => item.id === amendmentSource.id && item.is_current);
+    snapshot.amendmentOf = { ...structuredClone(amendmentSource), ...(currentAgreement ? { revision: currentAgreement.revision } : {}) };
+  }
   const nextStatus = amendmentSource ? "negociacao"
     : options.markReady && (!activeProposal || activeProposal.publication_status === "draft") ? "proposta_pronta"
     : status || activeProposal?.status || "proposta_pronta";
-  const opportunityId = await ensureActiveOpportunity(snapshot, nextStatus, sameEditor);
-  if (!opportunityId) {
-    state.lastProposalSaveError = "Não foi possível criar ou localizar a oportunidade comercial.";
-    showToast(state.lastProposalSaveError);
-    return null;
-  }
-  if (!sameEditor()) {
-    showToast("O evento aberto mudou. Nenhuma proposta foi gravada neste editor.");
-    return null;
-  }
   const normalizedNext = normalizeProposalStatus(nextStatus);
   const finalPaymentRequiredStatuses = new Set(["evento_proximo", "pos_venda"]);
   let paymentSignal = signalInfo;
@@ -14628,6 +14627,14 @@ async function saveCurrentProposal(status, signalInfo = null, options = {}) {
     const reviewSummary = getProposalReviewSummary(reviewItems);
     if (!reviewSummary.ready || (!isSendReviewApproved(reviewItems) && !(options.forSharing && options.forPreview))) {
       renderSendReview();
+      if (reviewSummary.ready && options.markReady && activeProposal?.is_current && activeProposal.publication_status === "ready" &&
+          !hasUnsavedEditorChanges() && !CommercialPriority.renewal(activeProposal)?.needed) {
+        const message = `A V${activeProposal.versao || 1} já está salva e pronta; nada mudou. Se o cliente já recebeu o link, use Registrar envio manual.`;
+        state.proposalSaveFeedback = { context: initialEditorIdentity, message };
+        renderLoadedEditorBar();
+        showToast(message);
+        return null;
+      }
       state.lastProposalSaveError = reviewSummary.ready
           ? "Antes de deixar a proposta pronta, aprove o checklist de revisão."
           : "Antes de deixar a proposta pronta, corrija o checklist de revisão.";
@@ -14699,6 +14706,17 @@ async function saveCurrentProposal(status, signalInfo = null, options = {}) {
   snapshot.pagamentoRestante = snapshot.pagamentoRestante || activeProposal?.snapshot?.pagamentoRestante || null;
   if (!sameEditor()) {
     showToast("O evento aberto ou a sessão mudou. Nenhuma proposta foi gravada neste editor.");
+    return null;
+  }
+  // Create the commercial record only after every check: a refused save must not leave an empty lead in the funnel.
+  const opportunityId = await ensureActiveOpportunity(snapshot, nextStatus, sameEditor);
+  if (!opportunityId) {
+    state.lastProposalSaveError = "Não foi possível criar ou localizar a oportunidade comercial.";
+    showToast(state.lastProposalSaveError);
+    return null;
+  }
+  if (!sameEditor()) {
+    showToast("O evento aberto mudou. Nenhuma proposta foi gravada neste editor.");
     return null;
   }
   const historyEntries = [];
@@ -14928,7 +14946,9 @@ async function saveCurrentProposal(status, signalInfo = null, options = {}) {
   if (hasUnsavedEditorChanges()) {
     showToast("Proposta gravada. As alterações feitas durante a gravação ainda não estão salvas.");
   } else if (data.snapshot?.amendmentOf) {
-    showToast("Rascunho de aditivo salvo. O acordo confirmado, o link do cliente e a operação não foram alterados.");
+    showToast(amendmentNeedsReview
+      ? `V${data.versao || ""} salva como rascunho de aditivo. Para ela valer, solicite a aprovação do gestor em Aditivos. Até lá, o acordo confirmado continua valendo.`
+      : "Rascunho de aditivo salvo. O acordo confirmado, o link do cliente e a operação não foram alterados.");
   } else if (data.publication_status === "draft") {
     showToast("Nova versão V" + (data.versao || "") + " salva como rascunho. O cliente continua vendo a versão anterior até o envio.");
   } else if (needsNewVersion || (activeIsDraft && options.forSharing)) {
