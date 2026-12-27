@@ -37,7 +37,7 @@ test('forgot-password entry opens independent request form without sending autom
   await page.getByLabel('E-mail da equipe').fill('LEORANGEL@gmail.com');
   await request(page).click();
   await expect(page.getByRole('status')).toContainText('Solicitação aceita');
-  expect((await calls(page)).find(x=>x[0]==='request')).toEqual(['request','leorangel@gmail.com',{redirectTo:'https://leorangel22.github.io/main/'}]);
+  expect((await calls(page)).find(x=>x[0]==='request')).toEqual(['request','leorangel@gmail.com',{redirectTo:'https://leorangel22.github.io/main/recuperar-senha.html'}]);
   await expect(page.getByLabel('Nova senha',{exact:true})).toBeHidden();
 });
 test('SMTP rejection states link was not sent',async({page})=>{
@@ -72,6 +72,7 @@ for(const [name,opts,fragment] of [
  ['malformed',{},'#type=recovery&access_token=only'],
  ['ordinary magic link',{},'#type=magiclink&access_token=one&refresh_token=two'],
  ['expired',{badSession:true},hash],
+ ['provider-expired',{},'#error=access_denied&error_code=otp_expired'],
  ['unauthorized',{unauthorized:true},hash],
 ]){
  test(name+' callback cannot open password form',async({page})=>{

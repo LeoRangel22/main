@@ -2,7 +2,7 @@
 (() => {
   "use strict";
   const allowed = new Set(["eventos@embaixadacarioca.com.br", "financeiro@embaixadacarioca.com.br", "leorangel@gmail.com"]);
-  const canonical = "https://leorangel22.github.io/main/";
+  const canonical = "https://leorangel22.github.io/main/recuperar-senha.html";
   const $ = id => document.getElementById(id);
   const requestForm = $("requestForm");
   const passwordForm = $("passwordForm");
