@@ -9,6 +9,8 @@ async function fixture(page,options={}) {
       window.supabase={createClient:(url,key,config)=>{
         calls.push(['create',config?.auth]);
         return {auth:{
+          getSession:async()=>({data:{session:null},error:null}),
+          onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),
           resetPasswordForEmail:async(email,options)=>{calls.push(['request',email,options]);return {error:opts.smtpFail?{status:500,message:'SMTP 535'}:null};},
           setSession:async(tokens)=>{calls.push(['session',tokens]);return opts.badSession?{error:{status:401},data:{}}:{data:{session:{user}},error:null};},
           getUser:async()=>{calls.push(['verify']);return {data:{user},error:null};},
@@ -24,10 +26,12 @@ const request=page=>page.getByRole('button',{name:'Enviar link de recuperação'
 const hash='#type=recovery&access_token=synthetic-access&refresh_token=synthetic-refresh';
 test('forgot-password entry opens independent request form without sending automatically',async({page})=>{
   await fixture(page);
-  await page.goto('/index.html?qa=1');
+  await page.goto('/index.html');
   const link=page.getByRole('link',{name:'Esqueci minha senha'});
+  await expect(link).toBeVisible();
   await expect(link).toHaveAttribute('href','./recuperar-senha.html');
-  await page.goto('/recuperar-senha.html');
+  await link.click();
+  await expect(page).toHaveURL(/\/recuperar-senha\.html$/);
   await expect(request(page)).toBeEnabled();
   expect((await calls(page)).map(x=>x[0])).toEqual(['create']);
   await page.getByLabel('E-mail da equipe').fill('outside@example.test');
