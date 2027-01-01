@@ -1,6 +1,6 @@
 {
-  "commit": "898a65b36ae6fa24a9012a8b8f641a1e9959aae8",
-  "schemaHead": "20261226193610_mailbox_metadata_review_summary.sql",
+  "commit": "c1761b41489cdef904fd80ffee735840ba713078",
+  "schemaHead": "20270101203500_outbound_reviewed_revision.sql",
   "supabaseVersion": "2.57.4",
   "assets": {
     "recuperar-senha.html": "f612069d89abf396103f46da1d1b4862b30af27cb090df4caf34c0f6c0691920",
