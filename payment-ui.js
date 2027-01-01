@@ -93,15 +93,15 @@ function refreshSignalCardEntries(){
  const candidates=new Map(signalEntryProposals().map(p=>[p.id,p]));
  for(const card of document.querySelectorAll('#pipelineBoard .pipeline-card[data-pipeline-card-id]')){
   const id=card.dataset.pipelineCardId,p=candidates.get(id);
-  let action=card.querySelector(':scope > [data-signal-entry-container]');
+  let action=card.querySelector('[data-signal-entry-container]');
   if(!p){action?.remove();continue;}
   if(!action){
-   action=document.createElement('div');action.dataset.signalEntryContainer='';action.className='event-ops-toolbar';
-   const button=document.createElement('button');button.type='button';button.className='primary';
-   button.dataset.signalEntryProposal=id;button.textContent='Registrar sinal recebido';
-   action.appendChild(button);card.appendChild(action);
+   action=document.createElement('button');action.type='button';action.className='secondary';
+   action.dataset.signalEntryContainer='';action.textContent='Registrar sinal recebido';
+   const actions=card.querySelector('.pipeline-card-bottom-row .pipeline-card-actions');
+   (actions||card).appendChild(action);
   }
-  const button=action.querySelector('[data-signal-entry-proposal]');button.dataset.signalEntryProposal=id;button.disabled=signalEntryAccess.pending;
+  action.dataset.signalEntryProposal=id;action.disabled=signalEntryAccess.pending;
  }
 }
 async function openSignalEntry(id){

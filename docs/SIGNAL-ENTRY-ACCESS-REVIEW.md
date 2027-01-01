@@ -4,7 +4,7 @@ Base: `2d7d08f4970c6f6403cc951707e27fde8e38dab7` (`LeoRangel22/main`).
 
 ## Comportamento preparado
 
-- Atalho visível “Registrar sinal recebido” no card da proposta, fora dos detalhes recolhidos.
+- Atalho visível “Registrar sinal recebido” na linha de ações já existente do card da proposta, fora dos detalhes recolhidos. O gate de card compacto mantém o limite de altura de 360px nos dois tamanhos de tela.
 - Seletor independente em Operação, antes da agenda: o evento ainda não precisa estar confirmado para acessar a conferência do sinal.
 - Os atalhos abrem `validateOpsSignal`, com conferência bancária obrigatória e preservação da etapa por padrão.
 - A sessão deve ser autorizada pela regra existente `isSignalSession`. Sem alteração de perfis, políticas de banco ou permissões.
