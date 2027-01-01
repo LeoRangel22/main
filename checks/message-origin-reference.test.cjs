@@ -10,14 +10,14 @@ const create=new Function('state','eventOps','QA_MODE','commercialRefreshError',
 const now=Date.parse('2027-01-01T12:00:00Z');
 class FixedDate extends Date{static now(){return now;}}
 const escape=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;");
-function fixture(){
+function fixture({qa=true,refreshError=''}={}){
  const current={id:'proposal-current',oportunidade_id:'event-fixture',versao:2,revision:9,is_current:true};
  const old={id:'proposal-old',oportunidade_id:'event-fixture',versao:1,revision:7,is_current:false};
  const state={session:{user:{id:'team-fixture'}},supabase:{},proposals:[current,old]};
  const item={id:current.id,opportunityId:'event-fixture',kind:'proposal'};
  const message={id:'message-fixture',opportunity_id:item.opportunityId,proposal_id:current.id,proposal_revision:4,direction:'inbound',channel:'email',source:'provider',body:'Synthetic reply',occurred_at:'2027-01-01T11:00:00Z'};
  const ops={loadedFor:'team-fixture',error:'',loading:null,messages:[message]};
- const api=create(state,ops,true,'',state.supabase,escape,x=>x,()=> 'Legacy public reply',FixedDate);
+ const api=create(state,ops,qa,refreshError,state.supabase,escape,x=>x,()=> 'Legacy public reply',FixedDate);
  return {state,item,message,current,old,ops,api,html:()=>api.render(item)};
 }
 test('the history shows the recorded revision rather than the current technical revision',()=>{
@@ -110,4 +110,16 @@ test('a reply to a higher version is described as another version without guessi
 test('two different identities with the same version number do not create a false origin',()=>{
  const f=fixture();f.old.versao=2;f.message.proposal_id=f.old.id;
  assert.match(f.html(),/Referência de proposta inconsistente/);assert.doesNotMatch(f.html(),/Proposta V2 · revisão registrada/);
+});
+
+test('production-mode fresh data displays the recorded origin',()=>{
+ const f=fixture({qa:false});assert.match(f.html(),/Proposta V2 · revisão registrada 4/);
+});
+test('production-mode client replacement suppresses prior origin references',()=>{
+ const f=fixture({qa:false});f.state.supabase={};
+ assert.match(f.html(),/Atualize a conversa para conferir a origem/);assert.doesNotMatch(f.html(),/Proposta V2 · revisão registrada/);
+});
+test('production-mode refresh failure suppresses prior origin references',()=>{
+ const f=fixture({qa:false,refreshError:'Synthetic refresh failure'});
+ assert.match(f.html(),/Atualize a conversa para conferir a origem/);assert.doesNotMatch(f.html(),/Proposta V2 · revisão registrada/);
 });

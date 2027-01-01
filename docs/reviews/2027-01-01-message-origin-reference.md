@@ -29,7 +29,8 @@ Sem acesso ao código bruto de `app.js`, fontes excluídas, caixa de e-mail ou d
 ## Provas e limites
 
 - A regressão reproduziu no template original a ausência da revisão registrada. A bateria inicial teve 18 falhas esperadas e dois comportamentos antigos preservados.
-- O candidato passou 20/20 casos em V8 hospedado, com adaptadores em memória para test/assert/fs e estado fictício; nenhuma aplicação, Node, navegador ou banco foi executado.
+- Três casos adicionais reproduziram a falta da referência/aviso no modo de produção, com cliente alterado e falha de atualização, sem acessar produção.
+- O candidato passou 23/23 casos em V8 hospedado, com adaptadores em memória para test/assert/fs e estado fictício; nenhuma aplicação, Node, navegador ou banco foi executado.
 - Quatro cenários Playwright preparados: desktop/mobile, origem incompleta e leitura desatualizada. Ainda não executados.
 - Nenhuma instalação, novo acesso, CI, merge ou publicação nesta frente. O ramo deverá continuar sem PR enquanto esse bloqueio de execução estiver vigente.
 - A avaliação independente e os gates do artefato exato precedem qualquer promoção. A nova exibição não comprova causa ou correção de entrega/captura em produção.
