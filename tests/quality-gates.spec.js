@@ -64,6 +64,7 @@ test('contrast public form: readable solid panels and error feedback',async({pag
 
 test('signal shortcut stays visible, compact and readable at desktop and mobile widths',async({page})=>{
  const c=await isolate(page);await page.goto('/index.html?qa=1');
+ await expect(page.locator('[data-pipeline-card-id="qa-proposal-sem-resposta"]')).toBeVisible();
  await page.evaluate(()=>{
   const item=getPipelineItems().find(row=>row.id==='qa-proposal-sem-resposta');
   Object.assign(item,{name:'Pessoa de teste',company:'Empresa sintética de eventos',finalClient:'Empresa sintética de eventos',
@@ -79,7 +80,7 @@ test('signal shortcut stays visible, compact and readable at desktop and mobile 
   expect(await button.evaluate(node=>Boolean(node.closest('details')))).toBe(false);
   const layout=await card.evaluate(node=>{
    const card=node.getBoundingClientRect(),button=node.querySelector('[data-signal-entry-proposal]'),box=button.getBoundingClientRect();
-   return {height:card.height,touchHeight:box.height,inside:box.left>=card.left&&box.right<=card.right,
+   return {height:card.height,touchHeight:box.height,inside:box.left>=card.left&&box.right<=card.right&&box.top>=card.top&&box.bottom<=card.bottom,
     readable:button.scrollWidth<=button.clientWidth+1&&button.scrollHeight<=button.clientHeight+1};
   });
   console.info('Signal card compact '+width+'px: '+JSON.stringify(layout));
