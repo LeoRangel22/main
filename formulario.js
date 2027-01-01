@@ -481,9 +481,9 @@ const copy = {
     recommendationEmpty: "Escolha o momento e o perfil para ver as sugestões. A equipe também pode ajustar depois.",
     recommendationReady: (moment) => `Selecionamos uma sugestão inicial para ${moment.toLowerCase()}. Se outra experiência fizer mais sentido, pode trocar sem problema.`,
     labels: {
-      eventDate: "Data desejada",
-      eventDateHelp: "Se ainda não houver data fechada, conte a janela aproximada abaixo.",
-      dateFlex: "Se não tiver data fechada",
+      eventDate: "Data desejada (obrigatória)",
+      eventDateHelp: "Informe a data pretendida, mesmo provisória. A flexibilidade pode ser indicada abaixo.",
+      dateFlex: "Janela alternativa (opcional)",
       dateFlexible: "A data pode mudar?",
       guests: "Quantidade de convidados",
       guestsHelp: "Use o slider até 99+. Para grupos maiores, digite o número exato até 500.",
@@ -558,7 +558,7 @@ const copy = {
       fixThisPointTitle: "Ajuste este ponto para continuar:",
       fixThisPointFooter: "Depois de corrigir, clique em Enviar solicitação de proposta.",
       missingRequired: "Faltam momento, ocasião, formato, período e contato para seguirmos.",
-      missingDate: "Informe uma data ou janela aproximada para avaliarmos disponibilidade.",
+      missingDate: "Informe a data desejada (pode ser provisória) para avaliarmos disponibilidade.",
       requiredName: "Para seguir, conte seu nome completo. Ex.: Marina Costa.",
       invalidEmail: "Revise o e-mail para a proposta chegar no endereço certo.",
       invalidPhone: "Revise o celular/WhatsApp com DDD. Se for internacional, inclua o país.",
@@ -659,9 +659,9 @@ const copy = {
     recommendationEmpty: "Choose the moment and profile to see suggestions. Our team can still adjust it later.",
     recommendationReady: (moment) => `We selected an initial suggestion for ${moment.toLowerCase()}. If another experience feels better, you can change it anytime.`,
     labels: {
-      eventDate: "Preferred date",
-      eventDateHelp: "If the date is not set yet, share an approximate window below.",
-      dateFlex: "If the date is not set",
+      eventDate: "Preferred date (required)",
+      eventDateHelp: "Enter your preferred date, even if provisional. You can indicate flexibility below.",
+      dateFlex: "Alternative window (optional)",
       dateFlexible: "Can the date move?",
       guests: "Guest count",
       guestsHelp: "Use the slider up to 99+. For larger groups, type the exact number up to 500.",
@@ -736,7 +736,7 @@ const copy = {
       fixThisPointTitle: "Please adjust this item to continue:",
       fixThisPointFooter: "After correcting it, click Send proposal request.",
       missingRequired: "We only need the moment, occasion, format, period and contact details to move forward.",
-      missingDate: "Please provide a preferred date or approximate window.",
+      missingDate: "Please enter a preferred date (it may be provisional) so we can check availability.",
       requiredName: "Please share your full name so we can prepare the proposal properly. Example: Marina Costa.",
       invalidEmail: "Please review the e-mail address so the proposal reaches the right inbox.",
       invalidPhone: "Please review the phone/WhatsApp number. Include country code if international.",
@@ -839,9 +839,9 @@ copy.es = {
     recommendationEmpty: "Elige el momento y el perfil para ver las sugerencias. Nuestro equipo también puede ajustarlo después.",
     recommendationReady: (moment) => `Seleccionamos una sugerencia inicial para ${moment.toLowerCase()}. Si otra experiencia te convence más, puedes cambiarla sin problema.`,
     labels: {
-      eventDate: "Fecha deseada",
-      eventDateHelp: "Si aún no tienes una fecha definida, indica un período aproximado a continuación.",
-      dateFlex: "Si no tienes una fecha definida",
+      eventDate: "Fecha deseada (obligatoria)",
+      eventDateHelp: "Indica tu fecha prevista, aunque sea provisional. Puedes indicar flexibilidad abajo.",
+      dateFlex: "Período alternativo (opcional)",
       dateFlexible: "¿La fecha puede cambiar?",
       guests: "Cantidad de invitados",
       guestsHelp: "Usa el control deslizante hasta 99+. Para grupos más grandes, escribe la cantidad exacta hasta 500.",
@@ -916,7 +916,7 @@ copy.es = {
       fixThisPointTitle: "Corrige este punto para continuar:",
       fixThisPointFooter: "Después de corregirlo, pulsa Enviar solicitud de propuesta.",
       missingRequired: "Solo necesitamos el momento, la ocasión, el formato, la franja horaria y los datos de contacto para continuar.",
-      missingDate: "Indica una fecha deseada o un período aproximado.",
+      missingDate: "Indica una fecha deseada (puede ser provisional) para consultar disponibilidad.",
       requiredName: "Indica tu nombre completo para que podamos preparar bien la propuesta. Ejemplo: Marina Costa.",
       invalidEmail: "Revisa el correo electrónico para que la propuesta llegue al destinatario correcto.",
       invalidPhone: "Revisa el teléfono/WhatsApp. Incluye el código del país si es internacional.",
@@ -1991,7 +1991,7 @@ function renderFinalReview() {
     fields.phone.value.trim(),
   ].filter(Boolean);
   const contactReady = hasUsableName(fields.name.value.trim()) && Boolean((fields.email.value.trim() && isValidEmail(fields.email.value.trim())) || (fields.phone.value.trim() && isValidContactPhone(fields.phone.value.trim()))) && (!fields.email.value.trim() || isValidEmail(fields.email.value.trim())) && (!fields.phone.value.trim() || isValidContactPhone(fields.phone.value.trim()));
-  const dateReady = fields.date.value || fields.dateFlex.value.trim();
+  const dateReady = Boolean(fields.date.value);
   const timeReady = fields.time.value;
   const clientTypeLabel = getClientTypeDisplayLabel();
   const profileLabel = getSelectedProfileDisplayLabels().join(", ");
@@ -2603,11 +2603,8 @@ function validateSnapshot(snapshot, options = {}) {
   Object.values(fields).forEach((field) => setFieldValidity(field, true));
   if (getGuestCount() === null) return failValidation(fields.guests, "eventDetails", getGuestCountError(), options);
   applyLeadFallbacks(snapshot);
-  if (!snapshot.evento.data && !snapshot.evento.dataFlexivel) {
-    setFieldValidity(fields.date, false, current.messages.missingDate);
-    setFieldValidity(fields.dateFlex, false, current.messages.missingDate);
-    const target = [fields.date, fields.dateFlex].find(field => field.getClientRects().length) || fields.date;
-    return failValidation(target, "eventDetails", current.messages.missingDate, options);
+  if (!snapshot.evento.data) {
+    return failValidation(fields.date, "eventDetails", current.messages.missingDate, options);
   }
   if (!snapshot.cliente.nome) return failValidation(fields.name, "contact", current.messages.requiredName, options);
   if (!hasUsableName(snapshot.cliente.nome)) return failValidation(fields.name, "contact", current.messages.invalidName, options);

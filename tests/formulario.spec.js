@@ -249,3 +249,31 @@ test('falha de RPC não tenta inserir diretamente na tabela pública',async({pag
   await expect(page.locator('#clientFormStatus')).toHaveAttribute('data-status','error');
   expect(directWrites).toBe(0);
 });
+
+for(const lang of ['pt','en','es'])test('a preferred date is required for final submission, while contact-only drafts remain available '+lang,async({page})=>{
+ // All network traffic is isolated. The simulated draft and final response are never sent to production.
+ let drafts=[],submissions=[];
+ await page.route('**/*',async route=>{
+  const request=route.request(),url=new URL(request.url());
+  if(url.hostname==='127.0.0.1')return route.continue();
+  if(url.pathname.endsWith('/upsert_public_quote_draft')){
+   drafts.push(request.postDataJSON());return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify([{request_id:'00000000-0000-4000-8000-000000000010',opportunity_id:'00000000-0000-4000-8000-000000000020'}])});
+  }
+  if(url.pathname.endsWith('/submit_public_quote_request')){
+   const payload=request.postDataJSON();submissions.push(payload);return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify([{request_id:'00000000-0000-4000-8000-000000000010',opportunity_id:'00000000-0000-4000-8000-000000000020',capture_token:payload.p_capture_token}])});
+  }
+  return route.abort();
+ });
+ await page.goto('/formulario.html?lang='+lang);
+ await page.locator('#requestClientName').fill('Synthetic Visitor');
+ await page.locator('#requestClientEmail').fill('sample@example.invalid');
+ await page.locator('#requestDateFlex').fill('February 2099');
+ await expect.poll(()=>drafts.length,{timeout:5000}).toBeGreaterThan(0);
+ await page.locator('#submitClientQuoteBtn').click();
+ await expect(page.locator('#requestEventDate')).toHaveAttribute('aria-invalid','true');
+ expect(submissions).toHaveLength(0);
+ await page.locator('#requestEventDate').fill('2099-02-15');
+ await page.locator('#submitClientQuoteBtn').click();
+ await expect.poll(()=>submissions.length).toBe(1);
+ expect(submissions[0].p_snapshot.evento.data).toBe('2099-02-15');
+});

@@ -174,12 +174,12 @@
             </div>
             <div class="fields-grid event-details-grid">
               <label>
-                <span id="eventDateLabel">Data desejada</span>
-                <input id="requestEventDate" name="data_desejada" type="date" autocomplete="off" />
-                <small id="eventDateHelp">Se ainda não houver data fechada, conte a janela aproximada abaixo.</small>
+                <span id="eventDateLabel">Data desejada (obrigatória)</span>
+                <input id="requestEventDate" name="data_desejada" type="date" autocomplete="off" required aria-describedby="eventDateHelp" />
+                <small id="eventDateHelp">Informe a data pretendida, mesmo provisória. A flexibilidade pode ser indicada abaixo.</small>
               </label>
               <label>
-                <span id="dateFlexLabel">Se não tiver data fechada</span>
+                <span id="dateFlexLabel">Janela alternativa (opcional)</span>
                 <input
                   id="requestDateFlex"
                   name="data_flexivel"
@@ -435,6 +435,6 @@
     <script defer src="./vendor/supabase.js"></script>
     <script defer src="./analytics.js?v=20261018-synergy"></script>
     <script defer src="./form-guidance.js?v=guided-1"></script>
-    <script defer src="./formulario.js?v=20261015-approval-closure"></script>
+    <script defer src="./formulario.js?v=20270101-required-date"></script>
   </body>
 </html>
