@@ -14,20 +14,24 @@ Base: `2d7d08f4970c6f6403cc951707e27fde8e38dab7` (`LeoRangel22/main`).
 
 Não cria solicitação de cobrança, não confirma reserva nem libera operação automaticamente. O fluxo antigo mantém suas opções e verificações. Nenhuma alteração em `app.js`, backend, dados de clientes ou registros financeiros.
 
-## Evidências desta preparação
+## Registro da preparação inicial
 
 - Cinco arquivos JavaScript passaram por análise sintática em V8 hospedado.
 - 22/22 verificações do arquivo `checks/signal-entry-access.test.cjs` passaram em V8 hospedado, com adaptadores em memória para Node test/assert/fs/path e clone de fixtures sintéticas. Isso não constitui execução de Node, navegador, aplicação ou banco.
-- Oito cenários Playwright preparados em `tests/signal-entry-access.spec.js`, sem execução nesta tarefa.
+- Oito cenários Playwright preparados em `tests/signal-entry-access.spec.js`; nessa primeira etapa ainda não tinham sido executados.
 - Revisão independente do desenho e dos deltas: apto para ramo isolado em revisão; nenhum GO de homologação ou produção.
 - Conferência estática: `event-operations.js` mudou somente no fluxo `validateOpsSignal`; conteúdo anterior de `payment-ui.js` preservado, com entradas adicionadas.
-- Workflows existentes foram consultados: push de main/PR para main e verificação posterior de main. Não foi criada PR nem disparado workflow por esta preparação.
+- Workflows existentes foram consultados: push de main/PR para main e verificação posterior de main. A etapa inicial não criou PR; a autorização posterior de testes abriu a [PR #160](https://github.com/LeoRangel22/main/pull/160), sem merge/deploy.
 
-## Validação ainda necessária
+## Gates antes de publicar
 
-Em executor autorizado e isolado, usar as dependências e procedimentos existentes para executar os checks Node e os oito cenários Playwright, inclusive mobile, desktop, cancelamento, sessão alterada, acesso não autorizado e concorrência com entrada antiga. Depois, executar os gates de integração existentes para o artefato exato; testes de gravação somente em banco de teste isolado, nunca em produção.
+A [PR #160](https://github.com/LeoRangel22/main/pull/160) executa os checks Node, os oito cenários Chromium (desktop/mobile), integração com PostgreSQL descartável e os gates existentes de qualidade nos três navegadores. Consultar os resultados do HEAD exato na PR; este documento não substitui o recibo de execução.
 
-A revisão não autentica compatibilidade com o código bruto excluído de `app.js`. A integração dos módulos e o comportamento visual real permanecem pendentes. Não declarar pronto para uso no sistema publicado antes dessa validação e da autorização específica de publicação.
+A integração específica carrega a proposta sintética pelo histórico normal usando uma leitura autenticada do PostgreSQL local, e exige contador de leitura maior que zero. Abre e cancela a conferência pelos dois atalhos, verifica a checkbox bancária inicialmente desmarcada, recusa qualquer RPC e compara proposta, oportunidade, outbox e reservas antes/depois. Tudo fica em transação desfeita. O teste do perfil negado simula o retorno falso do guard da interface; as permissões do servidor continuam cobertas pelos gates SQL existentes, sem alteração de política.
+
+Os dois fixtures antigos foram adaptados apenas para fornecer DOM mínimo exigido pelas novas proteções; suas asserções foram preservadas. O teste de dupla ativação do ajuste mantém o primeiro save pendente de forma controlada para comprovar a exclusão mútua sem depender da velocidade local do PostgreSQL, preservando a exigência de uma única chamada e uma única V2.
+
+A fonte bruta excluída de `app.js` não foi aberta ou alterada nesta preparação. O CI executa a integração do artefato canônico, com fixtures sintéticas e rede externa bloqueada nos cenários. Nenhum teste de produção, pagamento real ou dado de cliente é autorizado. Publicação exige aprovação específica depois de todos os gates do HEAD passarem.
 
 ## Reversão
 

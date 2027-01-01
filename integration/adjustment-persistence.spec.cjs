@@ -5,7 +5,7 @@ const {database,owner,role,rpc}=require('./local-database.cjs');
 test('normal adjustment UI persists 30 -> 32 once in PostgreSQL and preserves sent V1',async({page})=>{
  const c=await database();await c.query('begin');let opportunity;
  try{
-  const actor=await owner(c),calls=[];
+  const actor=await owner(c),calls=[];let releaseFirstSave;
   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
   await page.goto('/index.html?qa=1');
   const snapshot=await page.evaluate(()=>{
@@ -26,6 +26,8 @@ test('normal adjustment UI persists 30 -> 32 once in PostgreSQL and preserves se
   expect(original.convidados).toBe(30);expect(original.cliente_resposta).toBe('alteracao');
   await page.exposeBinding('fixtureRPC',async(_source,name,args)=>{
    calls.push({name,args});
+   // Hold the first save so both activations exercise the in-flight guard, even on a fast local database.
+   if(name==='save_event_proposal'&&!releaseFirstSave)await new Promise(resolve=>releaseFirstSave=resolve);
    try{return {data:await role(c,'authenticated',actor,()=>rpc(c,name,args)),error:null};}
    catch(error){return {data:null,error:{code:error.code,message:error.message}};}
   });
@@ -55,7 +57,11 @@ test('normal adjustment UI persists 30 -> 32 once in PostgreSQL and preserves se
   await page.locator('#sendReviewPanel [data-send-review-action="approve"]').first().click();
   await expect(page.locator('#sendReviewPanel')).toHaveClass(/is-approved/);
   // A rapid repeated activation must not create a second successor.
-  await page.locator('#saveProposalBtn').click({clickCount:2,delay:10});
+  try{
+   await page.locator('#saveProposalBtn').click({clickCount:2,delay:10});
+   await expect.poll(()=>Boolean(releaseFirstSave)).toBe(true);
+   expect(calls.filter(call=>call.name==='save_event_proposal')).toHaveLength(1);
+  }finally{releaseFirstSave?.();}
   await expect.poll(async()=>Number((await c.query('select count(*) from propostas where oportunidade_id=$1 and versao=2',[opportunity])).rows[0].count)).toBe(1);
   await expect.poll(()=>page.evaluate(()=>state.proposalSaveInProgress)).toBe(false);
   const rows=await read(),saved=rows.find(p=>p.versao===2),old=rows.find(p=>p.id===original.id);

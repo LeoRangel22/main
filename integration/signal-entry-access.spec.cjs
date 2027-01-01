@@ -4,7 +4,7 @@ const {database,owner,role}=require('./local-database.cjs');
 test('signal shortcuts open the bank conference and cancel without any database changes',async({page})=>{
  const c=await database();await c.query('begin');
  try{
-  const actor=await owner(c),rpcCalls=[];
+  const actor=await owner(c),rpcCalls=[];let authenticatedReads=0;
   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
   await page.goto('/index.html?qa=1');
   const snapshot=await page.evaluate(()=>{
@@ -16,6 +16,7 @@ test('signal shortcuts open the bank conference and cancel without any database 
   const proposal=(await c.query(`insert into propostas(oportunidade_id,cliente_nome,cliente_email,tipo_evento,status,publication_status,is_current,data_evento,horario_evento,convidados,duracao,subtotal,taxa_servico,total,snapshot)
    values($1,'Synthetic signal entry','fixture@example.test','Coquetel','negociacao','sent',true,'2099-11-18','10:00',30,1,1000,120,1120,$2) returning *`,[opportunity.id,snapshot])).rows[0];
   const read=async()=>await role(c,'authenticated',actor,async()=>{
+   authenticatedReads++;
    const proposals=(await c.query('select to_jsonb(p) as value from propostas p where id=$1',[proposal.id])).rows.map(r=>r.value);
    expect(proposals).toHaveLength(1);return proposals;
   });
@@ -31,8 +32,8 @@ test('signal shortcuts open the bank conference and cancel without any database 
   await page.exposeBinding('signalFixtureRPC',(_source,name,args)=>{
    rpcCalls.push({name,args});throw Error('No RPC is permitted before bank confirmation in this test');
   });
-  await page.evaluate(({actor,proposal,opportunity})=>{
-   state.session.user={id:actor.id,email:actor.email};state.proposals=[proposal];state.opportunities=[opportunity];state.quoteRequests=[];
+  await page.evaluate(async({actor,opportunity})=>{
+   state.session.user={id:actor.id,email:actor.email};state.proposals=[];state.opportunities=[opportunity];state.quoteRequests=[];
    state.supabase.rpc=(name,args)=>window.signalFixtureRPC(name,args);
    state.supabase.from=table=>{
     if(table!=='propostas')throw Error('Only synthetic proposal reads are permitted');
@@ -43,8 +44,10 @@ test('signal shortcuts open the bank conference and cancel without any database 
     return query;
    };
    eventOps.messages=[];eventOps.loadedFor=actor.id;eventOps.error='';eventOps.loading=null;
-   state.activePipelineFilter='all';renderPipeline();renderOperationWorkspace();
-  },{actor,proposal:original.proposal,opportunity:original.opportunity});
+   state.activePipelineFilter='all';await loadProposalHistory();renderPipeline();renderOperationWorkspace();
+  },{actor,opportunity:original.opportunity});
+  expect(authenticatedReads).toBeGreaterThan(0);
+  expect(await page.evaluate(id=>state.proposals.find(p=>p.id===id)?.revision,proposal.id)).toBe(original.proposal.revision);
   const card=page.locator('[data-pipeline-card-id="'+proposal.id+'"]');
   await card.getByRole('button',{name:'Registrar sinal recebido',exact:true}).click();
   await expect(page.locator('.signal-modal-backdrop')).toHaveCount(1);
