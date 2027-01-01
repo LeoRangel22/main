@@ -34,11 +34,11 @@ Sem acesso ao código bruto de `app.js`, fontes excluídas, caixa de e-mail ou d
 - O candidato passou 25/25 casos em V8 hospedado, com adaptadores em memória para test/assert/fs e estado fictício; nenhuma aplicação, Node, navegador ou banco foi executado.
 - Quatro cenários Playwright preparados: desktop/mobile, origem incompleta e leitura desatualizada. Ainda não executados.
 - Nenhuma instalação, novo acesso, CI, merge ou publicação nesta frente. O ramo deverá continuar sem PR enquanto esse bloqueio de execução estiver vigente.
-- A avaliação independente e os gates do artefato exato precedem qualquer promoção. A nova exibição não comprova causa ou correção de entrega/captura em produção.
+- A revisão independente estática fechou o achado de seleção ausente e não identificou novos achados no delta de código `469c6649a78d0c90a56923f056f9ab9f63e3b976`; ela não executou nem atesta independentemente os 25 casos. Os gates do artefato exato precedem qualquer promoção. A nova exibição não comprova causa ou correção de entrega/captura em produção.
 
 ## Conciliação de trabalho
 
-A PR #163 aberta modifica o mesmo arquivo em dois trechos de sinal, fora da região de conversa alterada aqui. Não foi aberto seu patch de `app.js`. Reconciliar HEAD/base e eventuais mudanças posteriores antes de integrar este candidato; não sobrescrever o trabalho dessa PR.
+A PR #163 foi integrada durante a preparação deste candidato. O main conferido ao final é `3dc6a1f2308e86f3941ce742d278ae899ba533e9`; o candidato permanece baseado em `c1761b41489cdef904fd80ffee735840ba713078`. O patch de `event-operations.js` dessa PR modifica dois trechos de sinal, fora da região de conversa alterada aqui. Não foi aberto seu patch de `app.js`. Reconciliar a base e eventuais mudanças posteriores antes de integrar este candidato; não sobrescrever o trabalho já integrado.
 
 ## Próximos critérios, sem implementação nesta frente
 
