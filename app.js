@@ -10305,8 +10305,11 @@ function getProposalTransitionOptions(currentStatus) {
 function renderStatusSelect(item) {
   if (item.kind === "proposal" && item.isDraft) return "";
   const sale=getSalesFunnelStateForItem(item);
+  const canConfirmWithSignal = item.kind === "proposal" && typeof signalEntrySessionAllowed === "function" &&
+    typeof signalEntryProposalEligible === "function" && signalEntrySessionAllowed() &&
+    signalEntryProposalEligible(state.proposals.find(p => p.id === item.id));
   const options = item.kind === "request" ? requestStatusOptions : getProposalTransitionOptions(item.status)
-    .filter(status=>status===item.status || !operationStatuses.has(status) || sale?.id==="won" || (status==="confirmado" && isApprovedAwaitingSignal(item)));
+    .filter(status=>status===item.status || !operationStatuses.has(status) || sale?.id==="won" || (status==="confirmado" && (isApprovedAwaitingSignal(item) || canConfirmWithSignal)));
   return `
     <details class="pipeline-status-control">
       <summary title="Mudar etapa deste registro">Mudar etapa</summary>
@@ -14107,6 +14110,15 @@ async function movePipelineItem(kind, id, nextStatus) {
   } : null;
   const reason=window.prompt("Motivo da mudança de etapa")?.trim();
   if (!reason) { renderPipeline(); return; }
+  if (nextStatus === "confirmado" && typeof signalEntrySessionAllowed === "function" &&
+      typeof signalEntryProposalEligible === "function" && typeof openSignalEntry === "function" &&
+      signalEntrySessionAllowed() && signalEntryProposalEligible(proposal)) {
+    // A stage change is only completed after the same audited bank conference
+    // used by the independent signal shortcut; cancelling keeps the original stage.
+    renderPipeline();
+    await openSignalEntry(id, {confirmStage:true, reason});
+    return;
+  }
   await updateProposalStatus(id, nextStatus, null, { pipelineOrigin,reason });
 }
 
