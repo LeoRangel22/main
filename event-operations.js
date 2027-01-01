@@ -308,7 +308,44 @@ function getConversationWait(messages, now = Date.now()) {
     minutes: Math.floor((now - Date.parse(firstUnanswered.occurred_at)) / 60000), message: latest};
 }
 
-function renderOpsConversationWait(messages) {
+function opsMessageReferenceInteger(value) {
+  if(typeof value==='string'&&/^[1-9]\d*$/.test(value))value=Number(value);
+  return typeof value==='number'&&Number.isSafeInteger(value)&&value>0?value:null;
+}
+function getOpsMessageReference(message,item,proposals) {
+  const unresolved={kind:'unresolved',label:'Origem da proposta não comprovada'};
+  const inconsistent={kind:'inconsistent',label:'Referência de proposta inconsistente'};
+  const id=value=>typeof value==='string'&&value.length>0&&value===value.trim();
+  if(!message||!item||!Array.isArray(proposals)||!id(item.opportunityId)||!id(message.proposal_id))return unresolved;
+  if(message.opportunity_id!==item.opportunityId)return inconsistent;
+  const origins=proposals.filter(p=>p.id===message.proposal_id);
+  if(origins.length===0)return unresolved;
+  if(origins.length!==1||origins[0].oportunidade_id!==item.opportunityId)return inconsistent;
+  const origin=origins[0],version=opsMessageReferenceInteger(origin.versao);
+  if(version===null)return unresolved;
+  const selected=proposals.filter(p=>p.id===item.id);
+  if(selected.length>1||selected[0]&&selected[0].oportunidade_id!==item.opportunityId)return inconsistent;
+  const revision=opsMessageReferenceInteger(message.proposal_revision);
+  let label='Proposta V'+version+' · '+(revision===null?'revisão não registrada':'revisão registrada '+revision);
+  let kind=revision===null?'incomplete':'recorded';
+  if(selected.length===0){label+=' · comparação com a seleção não comprovada';kind='incomplete';}
+  if(selected[0]&&selected[0].id!==origin.id){
+    const selectedVersion=opsMessageReferenceInteger(selected[0].versao);
+    if(selectedVersion===version)return inconsistent;
+    label+=selectedVersion===null?' · proposta diferente da seleção':' · outra versão da proposta';
+    if(revision!==null)kind=selectedVersion===null?'other-proposal':'other-version';
+  }
+  return {kind,label};
+}
+function renderOpsMessageReference(message,item) {
+  const current=Boolean(state.session?.user?.id)&&eventOps.loadedFor===state.session.user.id&&
+    !eventOps.error&&!eventOps.loading&&(QA_MODE||(!commercialRefreshError&&commercialClient===state.supabase));
+  const reference=current?getOpsMessageReference(message,item,state.proposals):
+    {kind:'unavailable',label:'Atualize a conversa para conferir a origem'};
+  return '<small data-ops-message-reference="'+reference.kind+'">'+escapeHtml(reference.label)+'</small>';
+}
+
+function renderOpsConversationWait(messages,item) {
   const current = Boolean(state.session?.user?.id) && eventOps.loadedFor === state.session.user.id &&
     !eventOps.error && !eventOps.loading && (QA_MODE || (!commercialRefreshError && commercialClient === state.supabase));
   const wait = getConversationWait(current ? messages : []);
@@ -319,13 +356,13 @@ function renderOpsConversationWait(messages) {
   const evidence = wait.message ? `Último registro: ${wait.message.channel} · ${wait.message.source === "manual" ? "Registro manual da equipe" : wait.message.source === "public" ? "Resposta pelo link" : "Canal integrado"}` : "Sem interação confirmada com horário válido.";
   return `<section class="event-ops-message" aria-label="Acompanhamento da conversa"><strong>${escapeHtml(title)}</strong>
     ${wait.since ? `<p>Desde ${escapeHtml(formatSavedAt(wait.since))} · ${escapeHtml(elapsed)}</p>` : ""}
-    <small>${escapeHtml(evidence)}</small>${wait.message ? `<p>${escapeHtml(opsMessageStatus(wait.message))}</p>` : ""}
+    <small>${escapeHtml(evidence)}</small>${wait.message ? `${renderOpsMessageReference(wait.message,item)}<p>${escapeHtml(opsMessageStatus(wait.message))}</p>` : ""}
     <small>Baseado nos registros carregados de todos os canais deste evento. Leitura e nota interna não contam como resposta. O tempo não representa prazo combinado.</small></section>`;
 }
 
 function renderOpsInbox(item) {
   const messages = getOpsConversationMessages(item);
-  return `${renderOpsConversationWait(messages)}<div class="event-ops-toolbar"><button class="secondary" type="button" data-ops-record>Registrar mensagem / contato</button><button class="primary" type="button" data-ops-prepare>Preparar atendimento</button><button class="secondary" type="button" data-ops-read>Marcar recebidas como lidas</button></div><div class="event-ops-thread" aria-label="Conversa do evento">${messages.sort((a,b)=>new Date(a.occurred_at)-new Date(b.occurred_at)).map((m)=>`<article class="event-ops-message ${escapeHtml(m.direction)}"><strong>${m.direction==="inbound"?"Cliente":m.direction==="outbound"?"Equipe":"Registro interno"} · ${escapeHtml(m.channel)}</strong><small>${escapeHtml(formatSavedAt(m.occurred_at))} · ${m.source==="manual"?"Registro manual":m.source==="public"?"Link da proposta":m.source==="provider"?"Canal integrado":"Sistema"}${m.direction==="inbound"&&!m.read_at?" · não lida":""}</small><p>${escapeHtml(m.body)}</p><small>${escapeHtml(opsMessageStatus(m))}</small></article>`).join("")||"<p>Nenhuma mensagem registrada. Registre respostas externas manualmente.</p>"}</div>`;
+  return `${renderOpsConversationWait(messages,item)}<div class="event-ops-toolbar"><button class="secondary" type="button" data-ops-record>Registrar mensagem / contato</button><button class="primary" type="button" data-ops-prepare>Preparar atendimento</button><button class="secondary" type="button" data-ops-read>Marcar recebidas como lidas</button></div><div class="event-ops-thread" aria-label="Conversa do evento">${messages.sort((a,b)=>new Date(a.occurred_at)-new Date(b.occurred_at)).map((m)=>`<article class="event-ops-message ${escapeHtml(m.direction)}"><strong>${m.direction==="inbound"?"Cliente":m.direction==="outbound"?"Equipe":"Registro interno"} · ${escapeHtml(m.channel)}</strong><small>${escapeHtml(formatSavedAt(m.occurred_at))} · ${m.source==="manual"?"Registro manual":m.source==="public"?"Link da proposta":m.source==="provider"?"Canal integrado":"Sistema"}${m.direction==="inbound"&&!m.read_at?" · não lida":""}</small>${renderOpsMessageReference(m,item)}<p>${escapeHtml(m.body)}</p><small>${escapeHtml(opsMessageStatus(m))}</small></article>`).join("")||"<p>Nenhuma mensagem registrada. Registre respostas externas manualmente.</p>"}</div>`;
 }
 function renderOpsTriage(){
   const pending=eventOps.providerEvents.filter(e=>e.kind==="inbound"&&e.state==="triage");
