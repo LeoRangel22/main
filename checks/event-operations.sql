@@ -45,6 +45,16 @@ begin
   perform public.finish_event_send((claim#>>'{send,id}')::uuid,'failed',null,'400 simulado');
   retry:=public.begin_event_send(p1,'email','fixture@example.test','Texto recusado','Fixture',response_at);
   assert (retry->>'claimed')::boolean and (retry#>>'{send,attempts}')::integer=2,'Recusa conhecida admite nova aprovação';
+  -- Historical rows can lack a reviewed revision; the next explicit attempt
+  -- finalizes the same message from the current claim, never duplicates it.
+  update public.event_messages set proposal_revision=null where channel='email' and external_id='send:'||(retry#>>'{send,id}');
+  perform public.finish_event_send((retry#>>'{send,id}')::uuid,'failed',null,'400 simulado novamente');
+  assert (select count(*)=1 from public.event_messages where channel='email' and external_id='send:'||(retry#>>'{send,id}')),
+    'Retry preserves a single outbound history entry';
+  assert exists(select 1 from public.event_messages m join public.event_outbox o on o.id=(retry#>>'{send,id}')::uuid
+    where m.external_id='send:'||o.id::text and m.channel=o.channel and m.proposal_id=o.proposal_id and m.opportunity_id=o.opportunity_id
+    and m.delivery_status='failed' and o.reviewed_revision>0 and m.proposal_revision=o.reviewed_revision),
+    'Explicit retry preserves the revision of the new finalized attempt';
   -- Administrative discount fixture setup; user overwrites are rejected in journey-integrity.sql.
   perform set_config('request.jwt.claims','',true);
   update public.propostas set snapshot=jsonb_set(snapshot,'{totals,adjustment}','-2000'),total=9200 where id=p1;

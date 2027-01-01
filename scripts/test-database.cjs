@@ -250,11 +250,12 @@ async function concurrent(c,name) {
     const watchReadiness=migrationFiles.find(f=>f.endsWith('_approval_watch_effective_readiness.sql'));
     const bridgeHealth=migrationFiles.find(f=>f.endsWith('_bridge_quarantine_health.sql'));
     const mailboxMetadataReview=migrationFiles.find(f=>f.endsWith('_mailbox_metadata_review_summary.sql'));
+    const outboundRevision=migrationFiles.find(f=>f.endsWith('_outbound_reviewed_revision.sql'));
     const whatsappPreparation=migrationFiles.find(f=>f.endsWith('_whatsapp_readonly_preparation.sql'));
     const chileMobile=migrationFiles.find(f=>f.endsWith('_whatsapp_chile_mobile.sql'));
     const privateSignoffs=migrationFiles.find(f=>f.endsWith('_private_operational_signoffs.sql'));
     const gerenciaIdentity=migrationFiles.find(f=>f.endsWith('_gerencia_operational_identity.sql'));
-    for(const f of migrationFiles.filter(f=>f!==closure&&f!==deferred&&f!==watchReadiness&&f!==bridgeHealth&&f!==whatsappPreparation&&f!==chileMobile&&f!==privateSignoffs&&f!==gerenciaIdentity&&f!==continuousMailbox&&f!==anonWrite&&f!==mailboxMetadataReview)) await apply(c,`supabase/migrations/${f}`);
+    for(const f of migrationFiles.filter(f=>f!==closure&&f!==deferred&&f!==watchReadiness&&f!==bridgeHealth&&f!==whatsappPreparation&&f!==chileMobile&&f!==privateSignoffs&&f!==gerenciaIdentity&&f!==continuousMailbox&&f!==anonWrite&&f!==mailboxMetadataReview&&f!==outboundRevision)) await apply(c,`supabase/migrations/${f}`);
     const legacyOwner=await fixtureOwner(c);
     const legacyClaimsBefore=(await c.query("select current_setting('request.jwt.claims',true) as claims")).rows[0].claims;
     let legacyApproval;
@@ -290,6 +291,11 @@ async function concurrent(c,name) {
     if(continuousMailbox) await apply(c,`supabase/migrations/${continuousMailbox}`);
     // The new diagnostic depends on both the late bridge snapshot and continuous capture.
     if(mailboxMetadataReview) await apply(c,`supabase/migrations/${mailboxMetadataReview}`);
+    if(outboundRevision){
+      const file=`supabase/migrations/${outboundRevision}`;
+      await require('../checks/outbound-reviewed-revision-upgrade.cjs')(c,sql,file,fixtureOwner);
+      await apply(c,file);
+    }
     if(anonWrite) await apply(c,`supabase/migrations/${anonWrite}`);
     for(const f of migrationFiles)if(f.endsWith("_historical_crm_owner_read.sql"))await apply(c,"supabase/migrations/"+f);
     const backfilled=(await c.query('select * from event_proposal_approvals where id=$1',[legacyApproval.id])).rows[0];
