@@ -64,15 +64,19 @@ test('contrast public form: readable solid panels and error feedback',async({pag
 
 test('signal shortcut stays visible, compact and readable at desktop and mobile widths',async({page})=>{
  const c=await isolate(page);await page.goto('/index.html?qa=1');
- await expect(page.locator('[data-pipeline-card-id="qa-proposal-sem-resposta"]')).toBeVisible();
+ await page.waitForFunction(()=>typeof state!=='undefined'&&state.proposals.some(p=>p.id==='quality-a1'));
  await page.evaluate(()=>{
-  const item=getPipelineItems().find(row=>row.id==='qa-proposal-sem-resposta');
+  const proposal=state.proposals.find(p=>p.id==='quality-a1');
+  Object.assign(proposal,{is_current:true,publication_status:'sent',signal_audited:false});
+  proposal.snapshot={...proposal.snapshot,pagamentoSinal:null};delete proposal.snapshot.amendmentOf;
+  state.activePipelineFilter='all';renderPipeline();
+  const item=getPipelineItems().find(row=>row.id==='quality-a1');
   Object.assign(item,{name:'Pessoa de teste',company:'Empresa sintética de eventos',finalClient:'Empresa sintética de eventos',
    groupName:'Grupo sintético para evento futuro',total:1008,privatizationAmount:0,type:'Welcome Drink',date:'2099-10-24',time:'17:00',guests:25});
-  document.querySelector('[data-pipeline-card-id="qa-proposal-sem-resposta"]').outerHTML=renderPipelineCard(item);
+  document.querySelector('[data-pipeline-card-id="quality-a1"]').outerHTML=renderPipelineCard(item);
  });
  const before=await page.evaluate(()=>JSON.stringify(state.proposals));
- const card=page.locator('[data-pipeline-card-id="qa-proposal-sem-resposta"]');
+ const card=page.locator('[data-pipeline-card-id="quality-a1"]');
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:900});
   const button=card.getByRole('button',{name:'Registrar sinal recebido',exact:true});
