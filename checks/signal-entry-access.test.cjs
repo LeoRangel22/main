@@ -13,7 +13,7 @@ const operations=fs.readFileSync(path.join(__dirname,'../event-operations.js'),'
 const va=operations.indexOf('let opsSignalValidationPending=false;');
 const vb=operations.indexOf('async function requestOpsDraftApproval(',va);
 assert.ok(va>=0&&vb>va);
-const validation=new Function('state','QA_MODE','isSignalSession','refreshCommercialDashboard','commercialRefreshError','ensureFullProposal','hasValidatedSignal','showToast','structuredClone','showSignalPaymentDialog','canMoveProposalStatus','persistEventProposal','document','signalEntryProposalEligible','createCommercialHistoryEntry','formatMoney','formatSignalPaymentDate','withCommercialHistoryEntries','upsertProposalState','loadEventOperations','renderPipeline',
+const validation=new Function('state','QA_MODE','isSignalSession','refreshCommercialDashboard','commercialRefreshError','ensureFullProposal','hasValidatedSignal','showToast','structuredClone','showSignalPaymentDialog','canMoveProposalStatus','persistEventProposal','document','signalEntryProposalEligible','createCommercialHistoryEntry','formatMoney','formatSignalPaymentDate','withCommercialHistoryEntries','upsertProposalState','loadEventOperations','renderPipeline','normalizeProposalStatus','getProposalStatusLabel',
  operations.slice(va,vb)+'\nreturn validateOpsSignal;');
 
 function fixture(overrides={},validate=null){
@@ -78,7 +78,7 @@ function validator({qa=true,read,refresh,dialog,persist,load}={}){
  const state={session:{user:{id:'user-a'}},supabase:{}},auth={allowed:true,locked:false},seen={reads:0,dialogs:[],writes:0,upserts:0,toasts:0,loads:0,renders:0};
  const run=validation(state,qa,()=>auth.allowed,refresh||(()=>Promise.resolve()),'',async()=>{seen.reads++;return read?await read(row):row;},()=>false,()=>{seen.toasts++;},structuredClone,
   async(...args)=>{seen.dialogs.push(args);return dialog?await dialog(row):null;},()=>({ok:true}),async(...args)=>{seen.writes++;if(persist)return await persist(...args);throw Error('Unexpected write');},{body:{classList:{contains:()=>auth.locked}}},p=>Boolean(p&&p.is_current===true&&p.publication_status!=='draft'&&!p.snapshot?.amendmentOf&&!['cancelado','pos_venda'].includes(p.status)&&p.signal_audited!==true&&!p.snapshot?.pagamentoSinal?.validado),
-  (...args)=>({args}),String,String,(snapshot,history)=>({...snapshot,commercialHistory:history}),()=>{seen.upserts++;},async()=>{seen.loads++;if(load)await load();},()=>{seen.renders++;});
+  (...args)=>({args}),String,String,(snapshot,history)=>({...snapshot,commercialHistory:history}),()=>{seen.upserts++;},async()=>{seen.loads++;if(load)await load();},()=>{seen.renders++;},String,String);
  return {row,state,auth,seen,run};
 }
 test('session change during detail read stops before the bank dialog',async()=>{
@@ -167,4 +167,30 @@ test('a session change during the post-save reload prevents a stale render',asyn
 });
 test('a context-stop from the shared flow is not reported as a completed shortcut',async()=>{
  const f=fixture({},async()=>false);assert.equal(await f.api.openSignalEntry(f.row.id),false);
+});
+
+test('direct confirmation uses one audited write, persists the stage reason and preserves bank evidence',async()=>{
+ let call;
+ const payment={valor:500,data:'2099-02-03',bancos:['Synthetic'],bankConferido:true,validadoPor:'user-a',validadoEm:'2099-02-03T12:00:00Z'};
+ const v=validator({dialog:async()=>payment,persist:async(id,payload,source)=>{
+  call={id,payload,source};return {data:{...source,...payload},error:null};
+ }});
+ await v.run(v.row.id,{entryOnly:true,confirmStage:true,reason:'Conferência sintética'});
+ assert.equal(v.seen.writes,1);
+ assert.equal(v.seen.dialogs[0][1].requireBankConfirmation,true);
+ assert.equal(call.payload.status,'confirmado');assert.equal(call.source.status,'negociacao');
+ assert.equal(call.payload.snapshot.pagamentoSinal.bankConferido,true);
+ assert.equal(call.payload.snapshot.pagamentoSinal.validacaoPendente,false);
+ assert.equal(call.payload.snapshot.commercialHistory[0].args[3].reason,'Conferência sintética');
+ assert.equal(call.payload.snapshot.commercialHistory[0].args[3].toStatus,'confirmado');
+});
+test('direct confirmation cancellation never writes the stage',async()=>{
+ const v=validator();await v.run(v.row.id,{entryOnly:true,confirmStage:true,reason:'Synthetic'});
+ assert.equal(v.seen.dialogs.length,1);assert.equal(v.seen.writes,0);
+});
+test('direct confirmation forwards the reason through the same exclusive shortcut',async()=>{
+ let options;
+ const f=fixture({},async(_id,value)=>{options=value;});
+ await f.api.openSignalEntry(f.row.id,{confirmStage:true,reason:'Synthetic'});
+ assert.deepEqual(options,{entryOnly:true,confirmStage:true,reason:'Synthetic'});
 });

@@ -104,7 +104,7 @@ function refreshSignalCardEntries(){
   action.dataset.signalEntryProposal=id;action.disabled=signalEntryAccess.pending;
  }
 }
-async function openSignalEntry(id){
+async function openSignalEntry(id,{confirmStage=false,reason=''}={}){
  if(signalEntryAccess.pending)return false;
  if(document.querySelector('dialog[open], .signal-modal-backdrop')){
   showToast('Conclua ou cancele a conferência aberta antes de iniciar outra.');return false;
@@ -118,7 +118,7 @@ async function openSignalEntry(id){
  const select=document.querySelector('[data-operation-signal-proposal]');
  const button=document.querySelector('[data-operation-signal-entry]');
  if(select)select.disabled=true;if(button)button.disabled=true;
- try{const result=await validateOpsSignal(proposal.id,{entryOnly:true});return result!==false;}
+ try{const result=await validateOpsSignal(proposal.id,{entryOnly:true,...(confirmStage?{confirmStage:true,reason}:{})});return result!==false;}
  catch(error){showToast(error?.message||'Não foi possível abrir a conferência do sinal. Confira o histórico antes de tentar novamente.');return false;}
  finally{
   signalEntryAccess.pending=false;refreshSignalCardEntries();

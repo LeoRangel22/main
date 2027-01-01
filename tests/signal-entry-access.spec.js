@@ -85,3 +85,25 @@ test('a replacement pipeline board still exposes the shortcut',async({page})=>{
  await page.evaluate(()=>{const board=document.querySelector('#pipelineBoard');board.replaceWith(board.cloneNode(true));document.querySelectorAll('[data-signal-entry-container]').forEach(n=>n.remove());});
  await expect(page.locator('[data-signal-entry-proposal="'+PROPOSAL+'"]')).toBeVisible();
 });
+
+test('unapproved negotiation can move straight to Sinal only through the audited bank conference',async({page})=>{
+ const errors=collectBrowserErrors(page);await start(page);
+ await page.evaluate(id=>{
+  const p=state.proposals.find(p=>p.id===id);
+  p.cliente_resposta=null;p.cliente_resposta_em=null;delete p.snapshot.clienteResposta;
+  renderPipeline();
+ },PROPOSAL);
+ const card=page.locator('[data-pipeline-card-id="'+PROPOSAL+'"]');
+ const select=card.locator('select[data-pipeline-status-id]');
+ await card.getByText('Mudar etapa',{exact:true}).click();
+ await expect(select.locator('option[value="confirmado"]')).toHaveCount(1);
+ const before=await page.evaluate(()=>JSON.stringify(state.proposals));
+ page.once('dialog',dialog=>dialog.accept('Conferência sintética'));
+ await select.selectOption('confirmado');
+ await expect(page.locator('.signal-modal-backdrop')).toHaveCount(1);
+ await expect(page.locator('[name="bankConfirmed"]')).not.toBeChecked();
+ await page.locator('[data-signal-cancel]').click();
+ await expect(page.locator('.signal-modal-backdrop')).toHaveCount(0);
+ expect(await page.evaluate(()=>JSON.stringify(state.proposals))).toBe(before);
+ await expectNoBrowserErrors(errors);
+});
