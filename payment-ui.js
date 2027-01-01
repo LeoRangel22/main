@@ -43,3 +43,107 @@ async function showAuditedPaymentForm(id){
  });
 }
 document.querySelector('#eventOperations')?.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;try{if(b.dataset.paymentRefresh)await loadPaymentWorkspace(b.dataset.paymentRefresh);if(b.dataset.paymentReference)await preparePaymentReference(b.dataset.paymentReference,b.dataset.purpose);if(b.dataset.paymentRecord)await showAuditedPaymentForm(b.dataset.paymentRecord);}catch(error){showToast(error.message);}});
+
+
+// Entry points only: the existing bank-confirmation flow remains authoritative.
+const signalEntryAccess={pending:false,selected:'',client:null,user:null};
+function signalEntrySessionAllowed(){
+ try{return Boolean(state.session?.user?.id)&&!document.body.classList.contains('auth-locked')&&typeof isSignalSession==='function'&&isSignalSession();}
+ catch{return false;}
+}
+function syncSignalEntryContext(){
+ const client=state.supabase,user=state.session?.user?.id||null;
+ if(signalEntryAccess.client!==client||signalEntryAccess.user!==user){
+  signalEntryAccess.client=client;signalEntryAccess.user=user;signalEntryAccess.selected='';
+ }
+ return signalEntrySessionAllowed();
+}
+function signalEntryProposalEligible(p){
+ return Boolean(p&&p.is_current===true&&p.publication_status!=='draft'&&!p.snapshot?.amendmentOf&&
+  !['cancelado','pos_venda'].includes(p.status)&&p.signal_audited!==true&&
+  typeof hasValidatedSignal==='function'&&!hasValidatedSignal(p.snapshot?.pagamentoSinal));
+}
+function signalEntryProposals(){
+ if(!syncSignalEntryContext()||typeof getOpsItems!=='function')return [];
+ const ids=new Set(getOpsItems().filter(item=>item.kind==='proposal').map(item=>item.id));
+ return (state.proposals||[]).filter(p=>ids.has(p.id)&&signalEntryProposalEligible(p));
+}
+function renderOperationSignalEntry(){
+ const proposals=signalEntryProposals();
+ if(!signalEntrySessionAllowed())return '';
+ if(!proposals.some(p=>p.id===signalEntryAccess.selected))signalEntryAccess.selected='';
+ const options=proposals.map(p=>'<option value="'+escapeHtml(p.id)+'"'+(p.id===signalEntryAccess.selected?' selected':'')+'>'+
+  escapeHtml(p.cliente_nome||'Proposta')+' · '+escapeHtml(p.data_evento?formatDateFromIso(p.data_evento):'Sem data')+
+  ' · V'+escapeHtml(String(p.versao||1))+'</option>').join('');
+ return '<section class="signal-payment-entry" aria-label="Registrar sinal recebido">'+
+  '<h3>Registrar sinal recebido</h3><p>Escolha a proposta vigente e confira o crédito no extrato. O registro não solicita pagamento nem confirma reserva ou liberação operacional.</p>'+
+  (proposals.length?'<div class="operation-filters"><label>Proposta para registrar sinal<select data-operation-signal-proposal'+
+  (signalEntryAccess.pending?' disabled':'')+'><option value="">Escolha uma proposta vigente</option>'+options+'</select></label>'+
+  '<button type="button" class="primary" data-operation-signal-entry="'+escapeHtml(signalEntryAccess.selected)+'"'+
+  (!signalEntryAccess.selected||signalEntryAccess.pending?' disabled':'')+'>Registrar sinal recebido</button></div>':
+  '<p>Nenhuma proposta vigente sem sinal validado neste carregamento. Saldos e histórico continuam em Central comercial → Pagamentos.</p>')+'</section>';
+}
+function selectOperationSignalEntry(id){
+ const p=signalEntryProposals().find(p=>p.id===id);
+ signalEntryAccess.selected=p?.id||'';
+ const button=document.querySelector('[data-operation-signal-entry]');
+ if(button){button.dataset.operationSignalEntry=signalEntryAccess.selected;button.disabled=!p||signalEntryAccess.pending;}
+}
+function refreshSignalCardEntries(){
+ const candidates=new Map(signalEntryProposals().map(p=>[p.id,p]));
+ for(const card of document.querySelectorAll('#pipelineBoard .pipeline-card[data-pipeline-card-id]')){
+  const id=card.dataset.pipelineCardId,p=candidates.get(id);
+  let action=card.querySelector(':scope > [data-signal-entry-container]');
+  if(!p){action?.remove();continue;}
+  if(!action){
+   action=document.createElement('div');action.dataset.signalEntryContainer='';action.className='event-ops-toolbar';
+   const button=document.createElement('button');button.type='button';button.className='primary';
+   button.dataset.signalEntryProposal=id;button.textContent='Registrar sinal recebido';
+   action.appendChild(button);card.appendChild(action);
+  }
+  const button=action.querySelector('[data-signal-entry-proposal]');button.dataset.signalEntryProposal=id;button.disabled=signalEntryAccess.pending;
+ }
+}
+async function openSignalEntry(id){
+ if(signalEntryAccess.pending)return false;
+ if(document.querySelector('dialog[open], .signal-modal-backdrop')){
+  showToast('Conclua ou cancele a conferência aberta antes de iniciar outra.');return false;
+ }
+ const proposal=signalEntryProposals().find(p=>p.id===id);
+ if(!proposal||typeof validateOpsSignal!=='function'){
+  showToast('O registro do sinal exige uma proposta vigente e uma conta autorizada. Confira o evento antes de continuar.');
+  refreshSignalCardEntries();return false;
+ }
+ signalEntryAccess.pending=true;refreshSignalCardEntries();
+ const select=document.querySelector('[data-operation-signal-proposal]');
+ const button=document.querySelector('[data-operation-signal-entry]');
+ if(select)select.disabled=true;if(button)button.disabled=true;
+ try{await validateOpsSignal(proposal.id,{entryOnly:true});return true;}
+ catch(error){showToast(error?.message||'Não foi possível abrir a conferência do sinal. Confira o histórico antes de tentar novamente.');return false;}
+ finally{
+  signalEntryAccess.pending=false;refreshSignalCardEntries();
+  if(typeof renderOperationWorkspace==='function')renderOperationWorkspace();
+ }
+}
+document.addEventListener('click',event=>{
+ const button=event.target.closest?.('[data-signal-entry-proposal]');if(!button)return;
+ event.preventDefault();event.stopPropagation();void openSignalEntry(button.dataset.signalEntryProposal);
+},true);
+let signalEntryRefreshPending=false,signalEntryObservedBoard=null,signalEntryBoardObserver=null;
+function bindSignalEntryBoard(){
+ const board=document.querySelector('#pipelineBoard');
+ if(board===signalEntryObservedBoard)return;
+ signalEntryBoardObserver?.disconnect();signalEntryObservedBoard=board;
+ if(board&&signalEntryBoardObserver)signalEntryBoardObserver.observe(board,{childList:true,subtree:true,attributes:true,attributeFilter:['data-pipeline-card-id']});
+}
+function queueSignalEntryRefresh(){
+ if(signalEntryRefreshPending)return;signalEntryRefreshPending=true;
+ queueMicrotask(()=>{signalEntryRefreshPending=false;bindSignalEntryBoard();refreshSignalCardEntries();});
+}
+if(typeof MutationObserver!=='undefined'){
+ signalEntryBoardObserver=new MutationObserver(queueSignalEntryRefresh);bindSignalEntryBoard();
+ new MutationObserver(queueSignalEntryRefresh).observe(document.body,{attributes:true,attributeFilter:['class','data-workspace-mode']});
+ new MutationObserver(()=>{if(document.querySelector('#pipelineBoard')!==signalEntryObservedBoard)queueSignalEntryRefresh();}).observe(document.body,{childList:true,subtree:true});
+}
+refreshSignalCardEntries();
+if(typeof renderOperationWorkspace==='function')renderOperationWorkspace();
