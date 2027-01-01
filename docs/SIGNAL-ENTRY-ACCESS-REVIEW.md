@@ -9,7 +9,7 @@ Base: `2d7d08f4970c6f6403cc951707e27fde8e38dab7` (`LeoRangel22/main`).
 - Os atalhos abrem `validateOpsSignal`, com conferência bancária obrigatória e preservação da etapa por padrão.
 - A sessão deve ser autorizada pela regra existente `isSignalSession`. Sem alteração de perfis, políticas de banco ou permissões.
 - Somente propostas vigentes, fora de rascunho, sem aditivo, cancelamento, pós-venda ou sinal já validado são oferecidas pelos novos atalhos. A elegibilidade é conferida novamente após a leitura atualizada e a conferência.
-- Exclusão mútua no fluxo compartilhado impede conferências concorrentes por atalhos ou entradas antigas. Sessão e trava de autenticação são rechecadas após esperas.
+- Exclusão mútua no fluxo compartilhado impede conferências concorrentes por atalhos ou entradas antigas. Sessão e trava de autenticação são rechecadas após esperas, inclusive após persistência: um retorno tardio não é aplicado à nova sessão nem repetido automaticamente. Isso não afirma que a gravação anterior deixou de ocorrer.
 - A vinculação dos atalhos acompanha a substituição do quadro do funil.
 
 Não cria solicitação de cobrança, não confirma reserva nem libera operação automaticamente. O fluxo antigo mantém suas opções e verificações. Nenhuma alteração em `app.js`, backend, dados de clientes ou registros financeiros.
@@ -36,3 +36,5 @@ A fonte bruta excluída de `app.js` não foi aberta ou alterada nesta preparaç�
 ## Reversão
 
 Antes de publicação, descartar este ramo isolado preserva main. Se futuramente aprovado e integrado, reverter o commit completo do patch; não há migração, configuração, scheduler ou alteração de dados a desfazer nesta preparação.
+
+O gate WebKit também expôs uma leitura antecipada do contador do SDK no teste de recuperação de senha. A asserção aguarda a inicialização explícita por condição (sem sleep/retry do teste), mantendo a exigência de nenhuma solicitação automática. O código de autenticação não mudou.

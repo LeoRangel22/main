@@ -13,7 +13,7 @@ const operations=fs.readFileSync(path.join(__dirname,'../event-operations.js'),'
 const va=operations.indexOf('let opsSignalValidationPending=false;');
 const vb=operations.indexOf('async function requestOpsDraftApproval(',va);
 assert.ok(va>=0&&vb>va);
-const validation=new Function('state','QA_MODE','isSignalSession','refreshCommercialDashboard','commercialRefreshError','ensureFullProposal','hasValidatedSignal','showToast','structuredClone','showSignalPaymentDialog','canMoveProposalStatus','persistEventProposal','document','signalEntryProposalEligible',
+const validation=new Function('state','QA_MODE','isSignalSession','refreshCommercialDashboard','commercialRefreshError','ensureFullProposal','hasValidatedSignal','showToast','structuredClone','showSignalPaymentDialog','canMoveProposalStatus','persistEventProposal','document','signalEntryProposalEligible','createCommercialHistoryEntry','formatMoney','formatSignalPaymentDate','withCommercialHistoryEntries','upsertProposalState','loadEventOperations','renderPipeline',
  operations.slice(va,vb)+'\nreturn validateOpsSignal;');
 
 function fixture(overrides={},validate=null){
@@ -73,11 +73,12 @@ test('another open dialog prevents a second financial dialog',async()=>{
  const f=fixture();f.dom.modal=true;assert.equal(await f.api.openSignalEntry(f.row.id),false);assert.equal(f.calls.length,0);
 });
 
-function validator({qa=true,read,refresh,dialog}={}){
+function validator({qa=true,read,refresh,dialog,persist,load}={}){
  const row={id:'synthetic',is_current:true,publication_status:'sent',revision:4,total:1000,status:'negociacao',snapshot:{}};
- const state={session:{user:{id:'user-a'}},supabase:{}},auth={allowed:true,locked:false},seen={reads:0,dialogs:[],writes:0};
- const run=validation(state,qa,()=>auth.allowed,refresh||(()=>Promise.resolve()),'',async()=>{seen.reads++;return read?await read(row):row;},()=>false,()=>{},structuredClone,
-  async(...args)=>{seen.dialogs.push(args);return dialog?await dialog(row):null;},()=>({ok:true}),async()=>{seen.writes++;throw Error('Unexpected write');},{body:{classList:{contains:()=>auth.locked}}},p=>Boolean(p&&p.is_current===true&&p.publication_status!=='draft'&&!p.snapshot?.amendmentOf&&!['cancelado','pos_venda'].includes(p.status)&&p.signal_audited!==true&&!p.snapshot?.pagamentoSinal?.validado));
+ const state={session:{user:{id:'user-a'}},supabase:{}},auth={allowed:true,locked:false},seen={reads:0,dialogs:[],writes:0,upserts:0,toasts:0,loads:0,renders:0};
+ const run=validation(state,qa,()=>auth.allowed,refresh||(()=>Promise.resolve()),'',async()=>{seen.reads++;return read?await read(row):row;},()=>false,()=>{seen.toasts++;},structuredClone,
+  async(...args)=>{seen.dialogs.push(args);return dialog?await dialog(row):null;},()=>({ok:true}),async(...args)=>{seen.writes++;if(persist)return await persist(...args);throw Error('Unexpected write');},{body:{classList:{contains:()=>auth.locked}}},p=>Boolean(p&&p.is_current===true&&p.publication_status!=='draft'&&!p.snapshot?.amendmentOf&&!['cancelado','pos_venda'].includes(p.status)&&p.signal_audited!==true&&!p.snapshot?.pagamentoSinal?.validado),
+  (...args)=>({args}),String,String,(snapshot,history)=>({...snapshot,commercialHistory:history}),()=>{seen.upserts++;},async()=>{seen.loads++;if(load)await load();},()=>{seen.renders++;});
  return {row,state,auth,seen,run};
 }
 test('session change during detail read stops before the bank dialog',async()=>{
@@ -141,4 +142,29 @@ test('the shared lock is released after cancellation or failure',async()=>{
  const v=validator();await v.run(v.row.id);await v.run(v.row.id);assert.equal(v.seen.dialogs.length,2);
  v.auth.allowed=false;await assert.rejects(v.run(v.row.id));v.auth.allowed=true;
  await v.run(v.row.id);assert.equal(v.seen.dialogs.length,3);assert.equal(v.seen.writes,0);
+});
+
+for(const [context,change] of [
+ ['user',v=>v.state.session={user:{id:'user-b'}}],
+ ['client',v=>v.state.supabase={}],
+ ['permission',v=>v.auth.allowed=false],
+ ['auth lock',v=>v.auth.locked=true]
+])test('a changed '+context+' during persistence cannot apply the prior response or retry',async()=>{
+ let release;
+ const v=validator({dialog:async()=>({valor:500,data:'2099-02-03',bancos:['Synthetic']}),persist:()=>new Promise(resolve=>release=resolve)});
+ const pending=v.run(v.row.id);
+ for(let tick=0;tick<20&&!release;tick++)await Promise.resolve();assert.ok(release,'Expected the controlled pending operation');
+ change(v);release({data:{...v.row,snapshot:{privateSyntheticMarker:'previous-session'}},error:null});
+ assert.equal(await pending,false);assert.equal(v.seen.writes,1);
+ assert.equal(v.seen.upserts,0);assert.equal(v.seen.toasts,0);assert.equal(v.seen.loads,0);assert.equal(v.seen.renders,0);
+});
+test('a session change during the post-save reload prevents a stale render',async()=>{
+ let release;const v=validator({dialog:async()=>({valor:500,data:'2099-02-03',bancos:['Synthetic']}),persist:async()=>({data:{id:'synthetic'},error:null}),load:()=>new Promise(resolve=>release=resolve)});
+ const pending=v.run(v.row.id);
+ for(let tick=0;tick<20&&!release;tick++)await Promise.resolve();assert.ok(release,'Expected the controlled pending operation');
+ assert.equal(v.seen.upserts,1);v.state.session={user:{id:'user-b'}};release();
+ assert.equal(await pending,false);assert.equal(v.seen.writes,1);assert.equal(v.seen.renders,0);
+});
+test('a context-stop from the shared flow is not reported as a completed shortcut',async()=>{
+ const f=fixture({},async()=>false);assert.equal(await f.api.openSignalEntry(f.row.id),false);
 });

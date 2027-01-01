@@ -33,7 +33,7 @@ test('forgot-password entry opens independent request form without sending autom
   await link.click();
   await expect(page).toHaveURL(/\/recuperar-senha\.html$/);
   await expect(request(page)).toBeEnabled();
-  expect((await calls(page)).map(x=>x[0])).toEqual(['create']);
+  await expect.poll(async()=>((await calls(page))||[]).map(x=>x[0])).toEqual(['create']);
   await page.getByLabel('E-mail da equipe').fill('outside@example.test');
   await request(page).click();
   await expect(page.getByRole('status')).toContainText('e-mail autorizado');

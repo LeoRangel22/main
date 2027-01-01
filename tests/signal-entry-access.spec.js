@@ -2,7 +2,7 @@ const {test,expect}=require('@playwright/test');
 const {collectBrowserErrors,expectNoBrowserErrors,expectNoHorizontalOverflow}=require('./support');
 const PROPOSAL='signal-entry-fixture';
 async function start(page){
- await page.route('https://**',route=>route.abort());
+ await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
  await page.goto('/index.html?qa=1');
  await page.evaluate(id=>{
   const p=structuredClone(state.proposals.find(p=>p.id==='qa-proposal-sem-resposta'));

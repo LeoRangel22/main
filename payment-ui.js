@@ -118,7 +118,7 @@ async function openSignalEntry(id){
  const select=document.querySelector('[data-operation-signal-proposal]');
  const button=document.querySelector('[data-operation-signal-entry]');
  if(select)select.disabled=true;if(button)button.disabled=true;
- try{await validateOpsSignal(proposal.id,{entryOnly:true});return true;}
+ try{const result=await validateOpsSignal(proposal.id,{entryOnly:true});return result!==false;}
  catch(error){showToast(error?.message||'Não foi possível abrir a conferência do sinal. Confira o histórico antes de tentar novamente.');return false;}
  finally{
   signalEntryAccess.pending=false;refreshSignalCardEntries();
