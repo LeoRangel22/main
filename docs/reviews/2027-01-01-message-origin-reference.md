@@ -8,7 +8,7 @@ O histórico de um evento agrega mensagens de suas versões. A interface anterio
 
 O candidato acrescenta a referência em cada mensagem e no último registro usado pelo resumo da conversa. A versão comercial vem da proposta identificada exatamente no registro; a revisão vem exclusivamente de `event_messages.proposal_revision`. A revisão técnica atual da proposta não completa campos ausentes. Mensagens de outra versão são identificadas sem serem ocultadas, transferidas ou tratadas como aprovação da seleção.
 
-Origem ausente, proposta não carregada, metadados inválidos e identidades conflitantes ficam explícitos. Histórico legado sem revisão continua sem revisão. Leitura desatualizada/sessão diferente não recebe um rótulo de origem atualizada. Os rótulos descrevem metadados registrados; não autenticam autoria nem representam aceite comercial.
+Origem ausente, proposta não carregada, metadados inválidos e identidades conflitantes ficam explícitos. Se a origem está carregada mas a proposta selecionada não está, a referência da mensagem permanece e a comparação com a seleção é declarada não comprovada. Histórico legado sem revisão continua sem revisão. Leitura desatualizada/sessão diferente não recebe um rótulo de origem atualizada. Os rótulos descrevem metadados registrados; não autenticam autoria nem representam aceite comercial.
 
 ## Fonte e contrato delimitados
 
@@ -30,7 +30,8 @@ Sem acesso ao código bruto de `app.js`, fontes excluídas, caixa de e-mail ou d
 
 - A regressão reproduziu no template original a ausência da revisão registrada. A bateria inicial teve 18 falhas esperadas e dois comportamentos antigos preservados.
 - Três casos adicionais reproduziram a falta da referência/aviso no modo de produção, com cliente alterado e falha de atualização, sem acessar produção.
-- O candidato passou 23/23 casos em V8 hospedado, com adaptadores em memória para test/assert/fs e estado fictício; nenhuma aplicação, Node, navegador ou banco foi executado.
+- A revisão independente encontrou a seleção ausente na coleção; duas regressões reproduziram esse caso antes da correção.
+- O candidato passou 25/25 casos em V8 hospedado, com adaptadores em memória para test/assert/fs e estado fictício; nenhuma aplicação, Node, navegador ou banco foi executado.
 - Quatro cenários Playwright preparados: desktop/mobile, origem incompleta e leitura desatualizada. Ainda não executados.
 - Nenhuma instalação, novo acesso, CI, merge ou publicação nesta frente. O ramo deverá continuar sem PR enquanto esse bloqueio de execução estiver vigente.
 - A avaliação independente e os gates do artefato exato precedem qualquer promoção. A nova exibição não comprova causa ou correção de entrega/captura em produção.

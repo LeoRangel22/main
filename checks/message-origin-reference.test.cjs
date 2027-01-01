@@ -123,3 +123,14 @@ test('production-mode refresh failure suppresses prior origin references',()=>{
  const f=fixture({qa:false,refreshError:'Synthetic refresh failure'});
  assert.match(f.html(),/Atualize a conversa para conferir a origem/);assert.doesNotMatch(f.html(),/Proposta V2 · revisão registrada/);
 });
+
+test('a loaded V1 origin does not imply a comparison with an unloaded V2 selection',()=>{
+ const f=fixture();f.message.proposal_id=f.old.id;f.message.proposal_revision=2;f.state.proposals=[f.old];
+ const html=f.html();assert.match(html,/Proposta V1 · revisão registrada 2 · comparação com a seleção não comprovada/);
+ assert.doesNotMatch(html,/Proposta V2 · revisão registrada/);assert.match(html,/Synthetic reply/);
+});
+test('an unloaded selection never completes a missing recorded revision',()=>{
+ const f=fixture();f.message.proposal_id=f.old.id;delete f.message.proposal_revision;f.state.proposals=[f.old];
+ const html=f.html();assert.match(html,/Proposta V1 · revisão não registrada · comparação com a seleção não comprovada/);
+ assert.doesNotMatch(html,/revisão registrada 7/);
+});

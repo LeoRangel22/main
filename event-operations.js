@@ -328,6 +328,7 @@ function getOpsMessageReference(message,item,proposals) {
   const revision=opsMessageReferenceInteger(message.proposal_revision);
   let label='Proposta V'+version+' · '+(revision===null?'revisão não registrada':'revisão registrada '+revision);
   let kind=revision===null?'incomplete':'recorded';
+  if(selected.length===0){label+=' · comparação com a seleção não comprovada';kind='incomplete';}
   if(selected[0]&&selected[0].id!==origin.id){
     const selectedVersion=opsMessageReferenceInteger(selected[0].versao);
     if(selectedVersion===version)return inconsistent;
