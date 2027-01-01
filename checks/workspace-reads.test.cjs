@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const vm=require('node:vm');
 function setup(){const calls=[];const state={session:{user:{id:'a'}},proposals:[{id:'p',revision:1}],supabase:{rpc:(name,args)=>new Promise(resolve=>calls.push({name,args,resolve}))}};
- const c=vm.createContext({state,window:{},document:{querySelector:()=>null,addEventListener(){}},QA_MODE:false,Date,Number,Promise,Error,Map,EventWorkspace:require('../event-workspace'),ensureFullProposal:async id=>state.proposals.find(p=>p.id===id),readinessRevision:p=>Number(p?.revision),readinessAwait:p=>p,renderEventOperations(){},renderOperationWorkspace(){}});
+ const c=vm.createContext({state,window:{},document:{body:{classList:{contains:()=>false}},querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){}},QA_MODE:false,Date,Number,Promise,Error,Map,EventWorkspace:require('../event-workspace'),ensureFullProposal:async id=>state.proposals.find(p=>p.id===id),readinessRevision:p=>Number(p?.revision),readinessAwait:p=>p,renderEventOperations(){},renderOperationWorkspace(){}});
  for(const file of ['event-metrics.js','payment-ui.js','production-ui.js'])vm.runInContext(fs.readFileSync(__dirname+'/../'+file,'utf8'),c);
  return {c,state,calls,read:key=>vm.runInContext(key,c)};
 }

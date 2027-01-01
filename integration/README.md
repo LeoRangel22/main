@@ -47,3 +47,15 @@ also verified with real SQL. Vault strings and connection/control rows are synth
 scoped to this disposable database and removed/disabled before the fixture commit.
 See [mailbox discovery](../docs/mailbox-discovery.md) for the sampling limits and
 the distinction between a preventive mitigation and a proven production cause.
+
+## Signal-entry access without financial writes
+
+`signal-entry-access.spec.cjs` creates only a synthetic proposal/opportunity inside a
+rolled-back transaction on the disposable `events_test` database. It clears the
+browser proposal cache, loads the normal history through an authenticated SQL read
+and asserts that the read was invoked. Card and Operations shortcuts open the
+existing bank conference; both are cancelled without checking bank credit or
+confirming payment. Every RPC is refused and counted; SQL rereads require the
+proposal, opportunity, outbox and reservation state to remain unchanged. External
+requests are blocked. A false UI authorization guard removes both entry points;
+server permission checks remain in the existing isolated SQL regression suite.

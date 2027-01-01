@@ -60,3 +60,37 @@ test('contrast clients: supported solid surfaces and read-only comparison',async
 test('contrast public form: readable solid panels and error feedback',async({page},info)=>{
  const c=await isolate(page);await page.goto('/formulario.html?lang=pt');await page.locator('.public-form-hero').screenshot({path:info.outputPath('synthetic-form-hero.png')});await page.locator('#submitClientQuoteBtn').click();const report=await collectTextContrast(page);await info.attach('contrast-public-form.json',{contentType:'application/json',body:Buffer.from(JSON.stringify(report,null,2))});expect(report.checked).toBeGreaterThanOrEqual(60);expect(report.failures,JSON.stringify(report.failures)).toEqual([]);clean(c);
 });
+
+
+test('signal shortcut stays visible, compact and readable at desktop and mobile widths',async({page})=>{
+ const c=await isolate(page);await page.goto('/index.html?qa=1');
+ await page.waitForFunction(()=>typeof state!=='undefined'&&state.proposals.some(p=>p.id==='quality-a1'));
+ await page.evaluate(()=>{
+  const proposal=state.proposals.find(p=>p.id==='quality-a1');
+  Object.assign(proposal,{is_current:true,publication_status:'sent',signal_audited:false});
+  proposal.snapshot={...proposal.snapshot,pagamentoSinal:null};delete proposal.snapshot.amendmentOf;
+  state.activePipelineFilter='all';renderPipeline();
+  const item=getPipelineItems().find(row=>row.id==='quality-a1');
+  Object.assign(item,{name:'Pessoa de teste',company:'Empresa sintética de eventos',finalClient:'Empresa sintética de eventos',
+   groupName:'Grupo sintético para evento futuro',total:1008,privatizationAmount:0,type:'Welcome Drink',date:'2099-10-24',time:'17:00',guests:25});
+  document.querySelector('[data-pipeline-card-id="quality-a1"]').outerHTML=renderPipelineCard(item);
+ });
+ const before=await page.evaluate(()=>JSON.stringify(state.proposals));
+ const card=page.locator('[data-pipeline-card-id="quality-a1"]');
+ for(const width of [1440,390]){
+  await page.setViewportSize({width,height:900});
+  const button=card.getByRole('button',{name:'Registrar sinal recebido',exact:true});
+  await expect(button).toBeVisible();
+  expect(await button.evaluate(node=>Boolean(node.closest('details')))).toBe(false);
+  const layout=await card.evaluate(node=>{
+   const card=node.getBoundingClientRect(),button=node.querySelector('[data-signal-entry-proposal]'),box=button.getBoundingClientRect();
+   return {height:card.height,touchHeight:box.height,inside:box.left>=card.left&&box.right<=card.right&&box.top>=card.top&&box.bottom<=card.bottom,
+    readable:button.scrollWidth<=button.clientWidth+1&&button.scrollHeight<=button.clientHeight+1};
+  });
+  console.info('Signal card compact '+width+'px: '+JSON.stringify(layout));
+  expect(layout.height).toBeLessThan(360);expect(layout.touchHeight).toBeGreaterThanOrEqual(44);
+  expect(layout.inside).toBe(true);expect(layout.readable).toBe(true);
+  await reflow(page);
+ }
+ expect(await page.evaluate(()=>JSON.stringify(state.proposals))).toBe(before);clean(c);
+});
