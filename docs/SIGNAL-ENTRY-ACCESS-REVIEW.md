@@ -38,3 +38,5 @@ A fonte bruta excluída de `app.js` não foi aberta ou alterada nesta preparaç�
 Antes de publicação, descartar este ramo isolado preserva main. Se futuramente aprovado e integrado, reverter o commit completo do patch; não há migração, configuração, scheduler ou alteração de dados a desfazer nesta preparação.
 
 O gate WebKit também expôs uma leitura antecipada do contador do SDK no teste de recuperação de senha. A asserção aguarda a inicialização explícita por condição (sem sleep/retry do teste), mantendo a exigência de nenhuma solicitação automática. O código de autenticação não mudou.
+
+A regressão identificou 351px no desktop e 370px no celular com quebra da linha de ações. O ajuste responsivo é restrito aos cards com o atalho: uma linha flexível, texto completo com quebra dentro dos botões e alvo mínimo de 44px. O limite original de 360px foi mantido; um cenário adicional de geometria/leitura do botão integra o gate nos três navegadores. Os resultados do SHA final devem comprovar ambos os tamanhos.
