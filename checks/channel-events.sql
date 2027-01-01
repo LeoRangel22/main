@@ -21,6 +21,10 @@ begin
   ev:=(result->>0)::uuid;
   assert (select state='pending' from public.event_provider_events where id=ev),'Early receipt persists';
   perform public.finish_event_send(b,'accepted','fixture-provider-wa');
+  assert exists(select 1 from public.event_messages m join public.event_outbox o on o.id=b
+    where m.external_id='send:'||o.id::text and m.channel=o.channel and m.opportunity_id=o.opportunity_id and m.proposal_id=o.proposal_id
+      and m.direction='outbound' and m.source='provider' and o.reviewed_revision>0 and m.proposal_revision=o.reviewed_revision),
+    'Outbound history must preserve the exact reviewed revision, not the post-send proposal revision';
   perform public.reconcile_event_receipts(b);
   assert (select delivery_status='read' and status='accepted' from public.event_outbox where id=b),'Read receipt reconciles without changing send dedup status';
   assert (select delivery_status='read' from public.event_messages where external_id='send:'||b),'Thread shows receipt';
@@ -46,6 +50,10 @@ begin
   assert (select state='ignored' and opportunity_id is null from public.event_provider_events where id=ev),'Ignoring creates no event';
   result:=public.begin_event_send(p,'email',test_email,'Email fixture','Fixture',(select ultima_resposta_cliente_em from public.oportunidades where id=o1));
   eb:=(result#>>'{send,id}')::uuid;perform public.finish_event_send(eb,'accepted','fixture-email-provider');
+  assert exists(select 1 from public.event_messages m join public.event_outbox o on o.id=eb
+    where m.external_id='send:'||o.id::text and m.channel=o.channel and m.opportunity_id=o.opportunity_id and m.proposal_id=o.proposal_id
+      and m.direction='outbound' and m.source='provider' and o.reviewed_revision>0 and m.proposal_revision=o.reviewed_revision),
+    'Outbound history must preserve the exact reviewed revision, not the post-send proposal revision';
   update public.propostas set cliente_resposta_em=at where id=p;
   assert (select ultima_resposta_cliente_em>at from public.oportunidades where id=o1),'Saving proposal cannot regress newer channel response';
   payload:=jsonb_build_array(jsonb_build_object('key','fixture-email-open','channel','email','kind','status','message_id','fixture-email-provider','provider_reference','fixture-email@example.test','send_id',eb,'send_attempt',1,'destination',test_email,'signal','opened','occurred_at',clock_timestamp()));
