@@ -269,6 +269,7 @@ for(const lang of ['pt','en','es'])test('a preferred date is required for final 
  await page.locator('#requestClientEmail').fill('sample@example.invalid');
  await page.locator('#requestDateFlex').fill('February 2099');
  await expect.poll(()=>drafts.length,{timeout:5000}).toBeGreaterThan(0);
+ await expect(page.locator('#formProgressBar').locator('..')).toHaveAttribute('aria-valuenow','1');
  await page.locator('#submitClientQuoteBtn').click();
  await expect(page.locator('#requestEventDate')).toHaveAttribute('aria-invalid','true');
  expect(submissions).toHaveLength(0);

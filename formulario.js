@@ -1488,7 +1488,7 @@ function updateProgress(stepName = "eventDetails") {
   const index = stepOrder.indexOf(stepName);
   const email = fields.email.value.trim(), phone = fields.phone.value.trim();
   const complete = [
-    Boolean(fields.date.value || fields.dateFlex.value.trim()) && getGuestCount() !== null,
+    Boolean(fields.date.value) && getGuestCount() !== null,
     hasUsableName(fields.name.value.trim()) && Boolean(email || phone) && (!email || isValidEmail(email)) && (!phone || isValidContactPhone(phone)),
   ];
   const count = complete.filter(Boolean).length;
